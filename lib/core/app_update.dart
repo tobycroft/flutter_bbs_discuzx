@@ -13,6 +13,7 @@ class AppUpdateInfo {
     this.minSupported = 1,
     this.notes = '',
     this.publishedAt = '',
+    this.channel = '',
   });
 
   final int versionCode;
@@ -25,6 +26,7 @@ class AppUpdateInfo {
   final int minSupported;
   final String notes;
   final String publishedAt;
+  final String channel;
 
   factory AppUpdateInfo.fromJson(Map<String, dynamic> json) => AppUpdateInfo(
         versionCode: _asInt(json['version_code']),
@@ -37,6 +39,7 @@ class AppUpdateInfo {
         minSupported: _asInt(json['min_supported'], fallback: 1),
         notes: '${json['notes'] ?? ''}',
         publishedAt: '${json['published_at'] ?? ''}',
+        channel: '${json['channel'] ?? ''}',
       );
 
   static AppUpdateInfo parse(String raw) {
@@ -60,7 +63,12 @@ bool shouldPromptUpdate({
   required int currentCode,
   int? skippedCode,
   bool ignoreSkip = false,
+  String channel = '',
 }) {
+  // 渠道不匹配时不跨渠道提示更新（空 channel 兼容旧清单）。
+  if (channel.isNotEmpty && remote.channel.isNotEmpty && remote.channel != channel) {
+    return false;
+  }
   if (remote.versionCode <= currentCode) return false;
   if (remote.apkUrl.isEmpty) return false;
   if (!ignoreSkip && skippedCode != null && skippedCode >= remote.versionCode) {

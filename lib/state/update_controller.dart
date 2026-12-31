@@ -74,7 +74,7 @@ final updateProvider = NotifierProvider<UpdateNotifier, UpdateState>(
   UpdateNotifier.new,
 );
 
-/// 应用自动更新：从 GitHub Release 最新 version.json 检查版本，
+/// 应用自动更新：按发布渠道从对应 GitHub Release 的 version.json 检查版本，
 /// 下载 APK 并校验 SHA256 后调起系统安装器。
 class UpdateNotifier extends Notifier<UpdateState> {
   final Dio _dio = Dio(BaseOptions(
@@ -124,13 +124,17 @@ class UpdateNotifier extends Notifier<UpdateState> {
       final lastPrompt = prefs.getInt(_lastPromptKey) ?? 0;
       final now = DateTime.now().millisecondsSinceEpoch;
 
-      final response = await _dio.get<String>(ApiConfig.updateManifestUrl);
+      final response = await _dio.get<String>(
+        ApiConfig.updateManifestUrl,
+        queryParameters: {'_t': DateTime.now().millisecondsSinceEpoch},
+      );
       final remote = AppUpdateInfo.parse('${response.data}');
       final hasUpdate = shouldPromptUpdate(
         remote: remote,
         currentCode: currentCode,
         skippedCode: skippedCode,
         ignoreSkip: manual,
+        channel: ApiConfig.releaseChannel,
       );
       if (!hasUpdate) {
         state = state.copyWith(
@@ -185,6 +189,9 @@ class UpdateNotifier extends Notifier<UpdateState> {
   Future<void> downloadAndInstall() async {
     final remote = state.info;
     if (remote == null || remote.apkUrl.isEmpty) return;
+    if (remote.channel.isNotEmpty && remote.channel != ApiConfig.releaseChannel) {
+      return;
+    }
     if (!Platform.isAndroid) {
       state = state.copyWith(
         showDialog: false,

@@ -17,11 +17,21 @@ class ApiConfig {
   /// 手机端登录渠道：与电脑端（web）各自独立维护单管理员在线。
   static const String loginChannel = 'mobile';
 
-  /// 自动更新清单：始终指向 GitHub Release 最新版本的 version.json。
+  /// 发布渠道：stable（正式版）/ preview（测试版），由构建流程编译期注入。
+  static const String releaseChannel = String.fromEnvironment(
+    'BBS_RELEASE_CHANNEL',
+    defaultValue: 'preview',
+  );
+
+  static const bool isStable = releaseChannel == 'stable';
+
+  /// 自动更新清单：正式版读 GitHub latest release，
+  /// 测试版读固定 preview-latest release，两渠道互不串包。
   /// 本地联调可用 --dart-define=BBS_UPDATE_MANIFEST_URL 覆盖。
   static const String updateManifestUrl = String.fromEnvironment(
     'BBS_UPDATE_MANIFEST_URL',
-    defaultValue:
-        'https://github.com/tobycroft/flutter_bbs_discuzx/releases/latest/download/version.json',
+    defaultValue: isStable
+        ? 'https://github.com/tobycroft/flutter_bbs_discuzx/releases/latest/download/version.json'
+        : 'https://github.com/tobycroft/flutter_bbs_discuzx/releases/download/preview-latest/version.json',
   );
 }

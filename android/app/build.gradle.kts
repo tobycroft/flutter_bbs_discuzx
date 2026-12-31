@@ -4,6 +4,10 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// 正式版与 preview 测试版分包名、分签名，可在同一台手机上共存。
+// workflow 按渠道注入 BBS_RELEASE_CHANNEL 与对应的 ANDROID_KEYSTORE_* Secrets。
+val isStableChannel = (System.getenv("BBS_RELEASE_CHANNEL") ?: "preview") == "stable"
+
 android {
     namespace = "cc.tuuz.bbs.bbs_discuzx"
     compileSdk = flutter.compileSdkVersion
@@ -15,8 +19,16 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "cc.tuuz.bbs.bbs_discuzx"
+        applicationId = if (isStableChannel) {
+            "cc.tuuz.bbs.bbs_discuzx"
+        } else {
+            "cc.tuuz.bbs.bbs_discuzx.preview"
+        }
+        resValue(
+            "string",
+            "bbs_app_name",
+            if (isStableChannel) "bbs_discuzx" else "bbs_discuzx Preview",
+        )
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -30,7 +42,7 @@ android {
     }
 
     signingConfigs {
-        // CI 通过 Secrets 注入固定 keystore，保证每次 release 包签名一致，
+        // CI 按渠道注入对应固定 keystore，保证同渠道 release 签名一致，
         // 从而让应用内自动更新可以覆盖安装旧版本。
         create("release") {
             val storePath = System.getenv("ANDROID_KEYSTORE_PATH")

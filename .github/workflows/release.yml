@@ -1,8 +1,10 @@
 name: Build Release
 
-# 线上版本统一由 workflow 自打包：push main 或手动触发后，
-# 执行 analyze/test，构建 Android release APK/AAB 与 Web release 包，
-# 生成 SHA256 校验和并发布到 GitHub Release，线上分发直接取 Release 产物。
+# 双渠道发布：
+# - push main / workflow_dispatch(preview)：自动打 preview release（prerelease），
+#   并同步刷新固定 tag preview-latest，供测试版客户端按固定地址检查更新。
+# - workflow_dispatch(stable)：手动打正式版 release（latest），使用正式版签名。
+# 正式版与测试版分包名、分签名，可同机共存；客户端按渠道读取各自更新清单。
 
 on:
   push:
@@ -12,6 +14,19 @@ on:
       - '**.md'
       - '.github/workflows/dependency-auto-merge.yml'
   workflow_dispatch:
+    inputs:
+      channel:
+        description: '发布渠道（stable 正式版 / preview 测试版）'
+        required: true
+        default: 'preview'
+        type: choice
+        options:
+          - preview
+          - stable
+      version_name:
+        description: '正式版版本号（仅 stable 生效，如 1.0.0）'
+        required: false
+        default: '1.0.0'
 
 permissions:
   contents: write
@@ -57,45 +72,84 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Generate version
+      - name: Resolve release channel
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version_name }}
         run: |
-          echo "TAG=v$(date +%Y%m%d%H%M%S)" >> "$GITHUB_ENV"
-          # Android versionCode 需小于 2100000000，使用 Unix 秒保证每次发布递增。
-          echo "BUILD_NUMBER=$(date +%s)" >> "$GITHUB_ENV"
+          BUILD_NUMBER=$(date +%s)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CHANNEL" = "stable" ]; then
+            CHANNEL=stable
+            VERSION_NAME="${INPUT_VERSION:-1.0.0}"
+            TAG="v${VERSION_NAME}"
+          else
+            CHANNEL=preview
+            VERSION_NAME=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)
+            TAG="preview-v$(date +%Y%m%d%H%M%S)"
+          fi
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          echo "BBS_RELEASE_CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "渠道=$CHANNEL 标签=$TAG 版本号=$VERSION_NAME 构建号=$BUILD_NUMBER"
 
-      # 固定 release 签名，保证后续自动更新的 APK 与已安装版本签名一致。
+      # 正式版用独立正式签名；preview 沿用现有 release 签名。
+      # 同渠道签名恒定，保证应用内自动更新可以覆盖安装旧版本。
       - name: Prepare Android signing
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PREVIEW_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PREVIEW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PREVIEW_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          OFFICIAL_KEYSTORE_BASE64: ${{ secrets.ANDROID_OFFICIAL_KEYSTORE_BASE64 }}
+          OFFICIAL_STORE_PASS: ${{ secrets.ANDROID_OFFICIAL_KEYSTORE_PASSWORD }}
+          OFFICIAL_KEY_ALIAS: ${{ secrets.ANDROID_OFFICIAL_KEY_ALIAS }}
+          OFFICIAL_KEY_PASS: ${{ secrets.ANDROID_OFFICIAL_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bbs-release.jks"
+          if [ "$CHANNEL" = "stable" ]; then
+            echo "::add-mask::$OFFICIAL_STORE_PASS"
+            echo "::add-mask::$OFFICIAL_KEY_PASS"
+            echo "$OFFICIAL_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bbs-release.jks"
+            echo "ANDROID_KEYSTORE_PASSWORD=$OFFICIAL_STORE_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$OFFICIAL_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$OFFICIAL_KEY_PASS" >> "$GITHUB_ENV"
+          else
+            echo "::add-mask::$PREVIEW_STORE_PASS"
+            echo "::add-mask::$PREVIEW_KEY_PASS"
+            echo "$PREVIEW_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bbs-release.jks"
+            echo "ANDROID_KEYSTORE_PASSWORD=$PREVIEW_STORE_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$PREVIEW_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$PREVIEW_KEY_PASS" >> "$GITHUB_ENV"
+          fi
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/bbs-release.jks" >> "$GITHUB_ENV"
 
       - name: Build Android release APK
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter build apk --release \
             --build-number="$BUILD_NUMBER" \
+            --dart-define=BBS_RELEASE_CHANNEL="$CHANNEL" \
             --dart-define=BBS_API_BASE_URL="$BBS_API_BASE_URL" \
             --dart-define=BBS_WS_URL="$BBS_WS_URL"
 
       - name: Build Android release App Bundle
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter build appbundle --release \
             --build-number="$BUILD_NUMBER" \
+            --dart-define=BBS_RELEASE_CHANNEL="$CHANNEL" \
             --dart-define=BBS_API_BASE_URL="$BBS_API_BASE_URL" \
             --dart-define=BBS_WS_URL="$BBS_WS_URL"
 
       - name: Build Web release
         run: |
           flutter build web --release \
+            --dart-define=BBS_RELEASE_CHANNEL="$CHANNEL" \
             --dart-define=BBS_API_BASE_URL="$BBS_API_BASE_URL" \
             --dart-define=BBS_WS_URL="$BBS_WS_URL"
 
@@ -110,14 +164,17 @@ jobs:
           (cd build/web && zip -qr "$OLDPWD/dist/${WEB_NAME}" .)
           APK_SHA=$(sha256sum "dist/${APK_NAME}" | awk '{print $1}')
           APK_SIZE=$(stat -c%s "dist/${APK_NAME}")
-          VERSION_NAME=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)
           PUBLISHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           # 客户端自动更新读取此清单；version_code 与 APK versionCode 一致。
-          python3 - "$TAG" "$BUILD_NUMBER" "$VERSION_NAME" "$APK_NAME" "$APK_SHA" "$APK_SIZE" "$PUBLISHED_AT" <<'PY'
+          # preview 清单的 apk_url 固定指向 preview-latest，与清单同源。
+          python3 - "$CHANNEL" "$TAG" "$BUILD_NUMBER" "$VERSION_NAME" "$APK_NAME" "$APK_SHA" "$APK_SIZE" "$PUBLISHED_AT" <<'PY'
           import json, os, sys
-          tag, build_number, version_name, apk_name, apk_sha, apk_size, published_at = sys.argv[1:8]
-          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+          channel, tag, build_number, version_name, apk_name, apk_sha, apk_size, published_at = sys.argv[1:9]
+          download_tag = "preview-latest" if channel == "preview" else tag
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{download_tag}"
+          label = "正式版" if channel == "stable" else "测试版"
           data = {
+              "channel": channel,
               "version_code": int(build_number),
               "version_name": version_name,
               "tag": tag,
@@ -126,7 +183,7 @@ jobs:
               "apk_size": int(apk_size),
               "mandatory": False,
               "min_supported": 1,
-              "notes": f"bbs_discuzx {tag}",
+              "notes": f"bbs_discuzx {tag} {label}",
               "published_at": published_at,
           }
           with open("dist/version.json", "w", encoding="utf-8") as f:
@@ -141,7 +198,27 @@ jobs:
         with:
           tag_name: ${{ env.TAG }}
           name: bbs_discuzx ${{ env.TAG }}
+          prerelease: ${{ steps.meta.outputs.channel == 'preview' }}
+          make_latest: ${{ steps.meta.outputs.channel == 'stable' }}
           generate_release_notes: true
+          files: |
+            dist/bbs_discuzx-${{ env.TAG }}.apk
+            dist/bbs_discuzx-${{ env.TAG }}.aab
+            dist/bbs_discuzx-web-${{ env.TAG }}.zip
+            dist/version.json
+            dist/SHA256SUMS
+
+      # 固定 tag 的 preview-latest release 供测试版客户端按固定地址检查更新，
+      # 每次 preview 构建覆盖同名资产，不污染正式版 latest。
+      - name: Refresh preview-latest Release
+        if: steps.meta.outputs.channel == 'preview'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: preview-latest
+          name: bbs_discuzx Preview (latest)
+          prerelease: true
+          make_latest: false
+          body: '测试版最新构建：${{ env.TAG }}'
           files: |
             dist/bbs_discuzx-${{ env.TAG }}.apk
             dist/bbs_discuzx-${{ env.TAG }}.aab
