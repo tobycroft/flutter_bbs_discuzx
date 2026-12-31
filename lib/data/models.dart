@@ -186,6 +186,31 @@ class ForumGroup {
   }
 }
 
+/// 首页轮播图：来自 /forum/dashboard/images，点击跳转到对应主题。
+class BannerItem {
+  final int tid;
+  final int fid;
+  final String title;
+  final String url;
+
+  const BannerItem({
+    required this.tid,
+    this.fid = 0,
+    this.title = '',
+    this.url = '',
+  });
+
+  factory BannerItem.fromJson(dynamic v) {
+    final m = asMap(v);
+    return BannerItem(
+      tid: asInt(m['tid']),
+      fid: asInt(m['fid']),
+      title: asStr(m['title']),
+      url: asStr(m['url']),
+    );
+  }
+}
+
 class ThreadRow {
   final int tid;
   final int fid;

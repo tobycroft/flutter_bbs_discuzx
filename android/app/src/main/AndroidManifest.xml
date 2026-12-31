@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 访问论坛 API 与下载更新包所必需（Flutter release 不会自动注入） -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- 应用内自动更新安装 APK 所需 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application

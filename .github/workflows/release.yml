@@ -63,7 +63,19 @@ jobs:
           # Android versionCode 需小于 2100000000，使用 Unix 秒保证每次发布递增。
           echo "BUILD_NUMBER=$(date +%s)" >> "$GITHUB_ENV"
 
+      # 固定 release 签名，保证后续自动更新的 APK 与已安装版本签名一致。
+      - name: Prepare Android signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/bbs-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/bbs-release.jks" >> "$GITHUB_ENV"
+
       - name: Build Android release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter build apk --release \
             --build-number="$BUILD_NUMBER" \
@@ -71,6 +83,10 @@ jobs:
             --dart-define=BBS_WS_URL="$BBS_WS_URL"
 
       - name: Build Android release App Bundle
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter build appbundle --release \
             --build-number="$BUILD_NUMBER" \

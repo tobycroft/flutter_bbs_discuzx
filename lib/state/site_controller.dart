@@ -56,7 +56,7 @@ class SiteNotifier extends Notifier<SiteState> {
         _ => ThemeMode.system,
       });
     } catch (_) {
-      // 使用默认跟随系统
+      // 默认自动模式（跟随系统）
     }
   }
 

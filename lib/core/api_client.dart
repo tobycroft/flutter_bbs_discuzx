@@ -53,6 +53,10 @@ class ApiClient {
         handler.next(response);
       },
       onError: (error, handler) {
+        debugPrint(
+          '[API] ${error.requestOptions.method} ${error.requestOptions.uri} '
+          '-> ${error.type}: ${error.error}',
+        );
         final msg = switch (error.type) {
           DioExceptionType.connectionTimeout ||
           DioExceptionType.receiveTimeout ||

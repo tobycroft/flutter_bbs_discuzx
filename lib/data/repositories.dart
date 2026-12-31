@@ -81,8 +81,23 @@ class AppRepository {
   Future<List<ThreadRow>> dashboardHot() async =>
       asList(await _api.get('/forum/dashboard/hot')).map(ThreadRow.fromJson).toList();
 
-  Future<List<dynamic>> dashboardImages() async =>
-      asList(await _api.get('/forum/dashboard/images'));
+  Future<List<BannerItem>> dashboardImages() async =>
+      asList(await _api.get('/forum/dashboard/images'))
+          .map(BannerItem.fromJson)
+          .toList();
+
+  /// 全站新贴游标分页，供首页无限滚动加载。
+  Future<ThreadPage> latestThreads({
+    String beforeDateline = '',
+    int beforeTid = 0,
+    int limit = 20,
+  }) async =>
+      ThreadPage.fromJson(await _api.get('/forum/latest-threads',
+          queryParameters: {
+            if (beforeDateline.isNotEmpty) 'before_dateline': beforeDateline,
+            if (beforeTid > 0) 'before_tid': beforeTid,
+            'limit': limit,
+          }));
 
   Future<Map<int, Map<String, dynamic>>> latestPosts() async {
     final raw = asMap(await _api.get('/forum/latest-posts'));

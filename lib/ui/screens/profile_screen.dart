@@ -9,6 +9,7 @@ import '../../state/auth_controller.dart';
 import '../../state/site_controller.dart';
 import '../../state/update_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/display_mode.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -113,7 +114,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
 
     final profile = auth.profile;
     final scheme = Theme.of(context).colorScheme;
-    final site = ref.watch(siteProvider);
+    ref.watch(siteProvider); // 主题/站点变化时重建页面
     return Scaffold(
       appBar: AppBar(
         title: const Text('我的'),
@@ -192,19 +193,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                         children: [
                           const Icon(Icons.contrast_rounded, size: 18),
                           const SizedBox(width: 8),
-                          const Text('外观主题'),
+                          const Text('显示模式'),
                           const Spacer(),
-                          SegmentedButton<ThemeMode>(
-                            segments: const [
-                              ButtonSegment(value: ThemeMode.system, label: Text('跟随')),
-                              ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
-                              ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
-                            ],
-                            selected: {site.themeMode},
-                            onSelectionChanged: (s) => ref
-                                .read(siteProvider.notifier)
-                                .setThemeMode(s.first),
-                          ),
+                          const DisplayModeSegment(),
                         ],
                       ),
                       const SizedBox(height: 10),
