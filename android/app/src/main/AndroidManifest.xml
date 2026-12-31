@@ -4,7 +4,7 @@
     <!-- 应用内自动更新安装 APK 所需 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
-        android:label="@string/bbs_app_name"
+        android:label="${bbsAppName}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <!-- 全限定类名：preview 与正式版 applicationId 不同，避免相对名解析失败 -->

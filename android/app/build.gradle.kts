@@ -24,11 +24,8 @@ android {
         } else {
             "cc.tuuz.bbs.bbs_discuzx.preview"
         }
-        resValue(
-            "string",
-            "bbs_app_name",
-            if (isStableChannel) "bbs_discuzx" else "bbs_discuzx Preview",
-        )
+        manifestPlaceholders["bbsAppName"] =
+            if (isStableChannel) "bbs_discuzx" else "bbs_discuzx Preview"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
