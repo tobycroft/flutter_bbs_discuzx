@@ -1,0 +1,143 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import 'api_error.dart';
+import '../config/api_config.dart';
+
+/// 统一 RET 响应封装：HTTP 200 + {code, data, echo}，code == 0 时返回 data。
+/// 登录态按后端 LoginedController 的 Header 模式携带 uid / token。
+class ApiClient {
+  ApiClient({String? baseUrl, this.onAuthExpired}) {
+    _dio = Dio(BaseOptions(
+      baseUrl: baseUrl ?? ApiConfig.baseUrl,
+      connectTimeout: const Duration(seconds: 12),
+      receiveTimeout: const Duration(seconds: 20),
+      headers: {
+        'Accept': 'application/json',
+        'X-Client-Channel': ApiConfig.loginChannel,
+      },
+    ));
+    _dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) {
+        if (uid.isNotEmpty && token.isNotEmpty) {
+          options.headers['uid'] = uid;
+          options.headers['token'] = token;
+        }
+        handler.next(options);
+      },
+      onResponse: (response, handler) {
+        final body = response.data;
+        if (body is Map && body.containsKey('code')) {
+          final code = _intOf(body['code']);
+          if (code == 0) {
+            response.data = body['data'];
+            handler.next(response);
+            return;
+          }
+          final rawEcho = body['echo'] ?? body['data'];
+          final msg = rawEcho == null || '$rawEcho'.isEmpty ? '请求失败' : '$rawEcho';
+          if (msg == 'Auth_fail' || body['data'] == 'Auth_fail') {
+            onAuthExpired?.call();
+            handler.reject(DioException(
+              requestOptions: response.requestOptions,
+              error: ApiException(-1, '登录已失效，请重新登录'),
+            ));
+            return;
+          }
+          handler.reject(DioException(
+            requestOptions: response.requestOptions,
+            error: ApiException(code, msg, body['data']),
+          ));
+          return;
+        }
+        handler.next(response);
+      },
+      onError: (error, handler) {
+        final msg = switch (error.type) {
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.receiveTimeout ||
+          DioExceptionType.sendTimeout => '网络超时，请稍后重试',
+          DioExceptionType.connectionError => '网络连接失败，请检查网络',
+          _ => error.response?.data is Map
+              ? '${(error.response!.data as Map)['echo'] ?? error.message}'
+              : (error.message ?? '网络异常'),
+        };
+        handler.reject(DioException(
+          requestOptions: error.requestOptions,
+          error: ApiException(error.response?.statusCode ?? -1, msg),
+        ));
+      },
+    ));
+  }
+
+  late final Dio _dio;
+  set httpClientAdapter(HttpClientAdapter adapter) => _dio.httpClientAdapter = adapter;
+  String uid = '';
+  String token = '';
+  final VoidCallback? onAuthExpired;
+
+  void setCredentials({required String uid, required String token}) {
+    this.uid = uid;
+    this.token = token;
+  }
+
+  void clearCredentials() {
+    uid = '';
+    token = '';
+  }
+
+  Future<dynamic> _run(Future<Response<dynamic>> Function() request) async {
+    try {
+      return (await request()).data;
+    } on DioException catch (e) {
+      if (e.error is ApiException) throw e.error!;
+      throw ApiException(e.response?.statusCode ?? -1, e.message ?? '网络异常');
+    }
+  }
+
+  Future<dynamic> get(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    CancelToken? cancelToken,
+  }) =>
+      _run(() => _dio.get<dynamic>(
+            path,
+            queryParameters: queryParameters,
+            cancelToken: cancelToken,
+          ));
+
+  Future<dynamic> post(
+    String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+  }) =>
+      _run(() => _dio.post<dynamic>(
+            path,
+            data: data,
+            queryParameters: queryParameters,
+          ));
+
+  Future<dynamic> put(String path, {Object? data}) =>
+      _run(() => _dio.put<dynamic>(path, data: data));
+
+  Future<dynamic> delete(String path, {
+    Object? data,
+    Map<String, dynamic>? queryParameters,
+  }) =>
+      _run(() => _dio.delete<dynamic>(
+            path,
+            data: data,
+            queryParameters: queryParameters,
+          ));
+
+  static int _intOf(dynamic v) {
+    if (v is int) return v;
+    return int.tryParse('$v') ?? -1;
+  }
+}
+
+/// 从任意后端响应里安全取异常信息。
+String errorMessage(Object error) {
+  if (error is ApiException) return error.message;
+  return '$error';
+}

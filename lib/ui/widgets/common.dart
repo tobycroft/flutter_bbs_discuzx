@@ -1,0 +1,338 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_html/flutter_html.dart';
+import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/format.dart';
+import '../../data/models.dart';
+
+void showToast(BuildContext context, String message, {bool error = false}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (messenger == null) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(message),
+      backgroundColor: error ? Colors.redAccent : null,
+      duration: const Duration(seconds: 2),
+    ));
+}
+
+class LoadingView extends StatelessWidget {
+  const LoadingView({super.key, this.message});
+  final String? message;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(strokeWidth: 2.5),
+              if (message != null) ...[
+                const SizedBox(height: 14),
+                Text(message!, style: Theme.of(context).textTheme.bodyMedium),
+              ],
+            ],
+          ),
+        ),
+      );
+}
+
+class ErrorView extends StatelessWidget {
+  const ErrorView({super.key, required this.message, this.onRetry});
+
+  final String message;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.wifi_off_rounded,
+                  size: 42, color: Theme.of(context).colorScheme.outline),
+              const SizedBox(height: 12),
+              Text(message,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium),
+              if (onRetry != null) ...[
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('重试'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+}
+
+class EmptyState extends StatelessWidget {
+  const EmptyState({super.key, this.icon = Icons.inbox_rounded, this.message = '暂无内容'});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(36),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 44, color: Theme.of(context).colorScheme.outline),
+              const SizedBox(height: 12),
+              Text(message, style: Theme.of(context).textTheme.bodyMedium),
+            ],
+          ),
+        ),
+      );
+}
+
+class Avatar extends StatelessWidget {
+  const Avatar({super.key, this.url, this.name = '', this.radius = 20});
+
+  final String? url;
+  final String name;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final initial = name.isEmpty ? 'U' : name.substring(0, 1).toUpperCase();
+    final fallback = Container(
+      width: radius * 2,
+      height: radius * 2,
+      decoration: BoxDecoration(
+        color: colorScheme.primaryContainer,
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: Text(initial,
+          style: TextStyle(
+            color: colorScheme.onPrimaryContainer,
+            fontWeight: FontWeight.w700,
+            fontSize: radius * 0.8,
+          )),
+    );
+    if (url == null || url!.isEmpty || !url!.startsWith('http')) return fallback;
+    return ClipOval(
+      child: CachedNetworkImage(
+        imageUrl: url!,
+        width: radius * 2,
+        height: radius * 2,
+        fit: BoxFit.cover,
+        placeholder: (_, _) => fallback,
+        errorWidget: (_, _, _) => fallback,
+      ),
+    );
+  }
+}
+
+class RichHtml extends StatelessWidget {
+  const RichHtml({super.key, required this.html, this.onImageTap});
+
+  final String html;
+  final void Function(String url)? onImageTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (html.trim().isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Html(
+      data: html,
+      extensions: [
+        ImageExtension(
+          builder: (ctx) {
+            final src = ctx.element?.attributes['src'] ?? '';
+            if (!src.startsWith('http')) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text('[图片: $src]',
+                    style: TextStyle(color: scheme.outline, fontSize: 12)),
+              );
+            }
+            return GestureDetector(
+              onTap: () => onImageTap?.call(src),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: CachedNetworkImage(
+                    imageUrl: src,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                    placeholder: (_, _) => Container(
+                      height: 120,
+                      color: scheme.surfaceContainerHighest,
+                      alignment: Alignment.center,
+                      child: const CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    errorWidget: (_, _, _) => Container(
+                      height: 80,
+                      color: scheme.surfaceContainerHighest,
+                      alignment: Alignment.center,
+                      child: Icon(Icons.broken_image_outlined, color: scheme.outline),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+      style: {
+        'body': Style(
+          margin: Margins.zero,
+          padding: HtmlPaddings.zero,
+          fontSize: FontSize(15),
+          lineHeight: LineHeight(1.6),
+          color: scheme.onSurface,
+        ),
+        'p': Style(margin: Margins.only(bottom: 8)),
+        'img': Style(
+          width: Width(100, Unit.percent),
+          height: Height.auto(),
+          margin: Margins.symmetric(vertical: 6),
+        ),
+        'a': Style(color: scheme.primary, textDecoration: TextDecoration.none),
+        'blockquote': Style(
+          backgroundColor: scheme.surfaceContainerHighest,
+          padding: HtmlPaddings.all(10),
+          margin: Margins.symmetric(vertical: 6),
+          border: Border(left: BorderSide(color: scheme.primary, width: 3)),
+        ),
+        'pre': Style(
+          backgroundColor: scheme.surfaceContainerHighest,
+          padding: HtmlPaddings.all(10),
+          fontSize: FontSize(13),
+        ),
+        'code': Style(fontSize: FontSize(13)),
+      },
+      onLinkTap: (url, _, _) {
+        if (url != null && url.startsWith('http')) {
+          launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+        }
+      },
+    );
+  }
+}
+
+class ThreadTile extends StatelessWidget {
+  const ThreadTile({super.key, required this.thread, this.onTap});
+
+  final ThreadRow thread;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      onTap: onTap ?? () => context.push('/thread/${thread.tid}'),
+      title: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          if (thread.pinned)
+            _Tag(label: '置顶', color: scheme.errorContainer, text: scheme.onErrorContainer),
+          if (thread.essence)
+            _Tag(label: '精', color: scheme.tertiaryContainer, text: scheme.onTertiaryContainer),
+          if (thread.typeName.isNotEmpty && !thread.pinned)
+            _Tag(label: thread.typeName, color: scheme.primaryContainer, text: scheme.onPrimaryContainer),
+          if (thread.isNew)
+            Padding(
+              padding: const EdgeInsets.only(right: 5),
+              child: Icon(Icons.fiber_new_rounded, size: 15, color: scheme.primary),
+            ),
+          Expanded(
+            child: Text(
+              thread.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: thread.pinned ? FontWeight.w700 : FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+      subtitle: Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${thread.author} · ${formatTime(thread.lastpost ?? thread.dateline)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.chat_bubble_outline_rounded, size: 13, color: scheme.outline),
+            const SizedBox(width: 3),
+            Text(formatCount(thread.replies),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            const SizedBox(width: 10),
+            Icon(Icons.visibility_outlined, size: 14, color: scheme.outline),
+            const SizedBox(width: 3),
+            Text(formatCount(thread.views),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag({required this.label, required this.color, required this.text});
+
+  final String label;
+  final Color color;
+  final Color text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(right: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(label,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: text)),
+      );
+}
+
+class SectionHeader extends StatelessWidget {
+  const SectionHeader({super.key, required this.title, this.trailing, this.onTap});
+
+  final String title;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 12, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(title,
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700)),
+            ),
+            ? trailing,
+            TextButton(onPressed: onTap, child: const Text('更多')),
+          ],
+        ),
+      );
+}

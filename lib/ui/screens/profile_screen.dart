@@ -1,0 +1,284 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/format.dart';
+import '../../data/models.dart';
+import '../../data/repositories.dart';
+import '../../state/auth_controller.dart';
+import '../../state/site_controller.dart';
+import '../widgets/common.dart';
+
+class ProfileScreen extends ConsumerStatefulWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen>
+    with SingleTickerProviderStateMixin {
+  late final AppRepository _repo;
+  late final TabController _tabs;
+  List<ThreadRow> _threads = [];
+  List<ThreadRow> _replies = [];
+  List<ThreadRow> _favorites = [];
+  List<ThreadRow> _history = [];
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _repo = ref.read(repositoryProvider);
+    _tabs = TabController(length: 4, vsync: this);
+    if (ref.read(authProvider).isLogin) _load();
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final results = await Future.wait([
+        _repo.myThreads(),
+        _repo.myReplies(),
+        _repo.myFavorites(),
+        _repo.history(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _threads = results[0];
+        _replies = results[1];
+        _favorites = results[2];
+        _history = results[3];
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('退出登录'),
+        content: const Text('仅退出当前手机端登录态，不影响电脑端登录。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('退出')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await ref.read(authProvider.notifier).logout();
+    if (mounted) context.go('/');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = ref.watch(authProvider);
+    if (!auth.isLogin) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('我的')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.account_circle_outlined,
+                    size: 64, color: Theme.of(context).colorScheme.outline),
+                const SizedBox(height: 16),
+                Text('登录后查看个人资料、通知与管理入口',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium),
+                const SizedBox(height: 20),
+                FilledButton(
+                  onPressed: () => context.go('/login'),
+                  child: const Text('登录 / 注册'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final profile = auth.profile;
+    final scheme = Theme.of(context).colorScheme;
+    final site = ref.watch(siteProvider);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('我的'),
+        actions: [
+          IconButton(
+            tooltip: '退出登录',
+            icon: const Icon(Icons.logout_rounded),
+            onPressed: _logout,
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Avatar(
+                              url: profile?.avatarUrl,
+                              name: profile?.username ?? auth.username,
+                              radius: 30),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(profile?.username ?? auth.username,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w700)),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${profile?.groupName ?? ''} · Lv.${profile?.level ?? 1} · ${formatCount(profile?.credits ?? 0)} 积分',
+                                  style: TextStyle(
+                                      fontSize: 12, color: scheme.onSurfaceVariant),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (profile != null && (profile.isAdmin || profile.canManageReports)) ...[
+                        const Divider(height: 20),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (profile.isAdmin)
+                              _RoleBadge(
+                                label: profile.isSuperAdmin ? '超级管理员' : '管理员',
+                                color: scheme.primaryContainer,
+                                text: scheme.onPrimaryContainer,
+                                icon: Icons.admin_panel_settings_rounded,
+                                onTap: () => context.go('/admin'),
+                              ),
+                            if (profile.canManageReports)
+                              _RoleBadge(
+                                label: '内容管理',
+                                color: scheme.tertiaryContainer,
+                                text: scheme.onTertiaryContainer,
+                                icon: Icons.gavel_rounded,
+                                onTap: () => context.go('/moderation'),
+                              ),
+                          ],
+                        ),
+                      ],
+                      const Divider(height: 20),
+                      Row(
+                        children: [
+                          const Icon(Icons.contrast_rounded, size: 18),
+                          const SizedBox(width: 8),
+                          const Text('外观主题'),
+                          const Spacer(),
+                          SegmentedButton<ThemeMode>(
+                            segments: const [
+                              ButtonSegment(value: ThemeMode.system, label: Text('跟随')),
+                              ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
+                              ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
+                            ],
+                            selected: {site.themeMode},
+                            onSelectionChanged: (s) => ref
+                                .read(siteProvider.notifier)
+                                .setThemeMode(s.first),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.feedback_outlined),
+                        title: const Text('站长留言板'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push('/guestbook'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            TabBar(
+              controller: _tabs,
+              labelStyle: const TextStyle(fontSize: 12),
+              tabs: const [
+                Tab(text: '主题'),
+                Tab(text: '回复'),
+                Tab(text: '收藏'),
+                Tab(text: '足迹'),
+              ],
+            ),
+            SizedBox(
+              height: 460,
+              child: _loading
+                  ? const LoadingView()
+                  : TabBarView(
+                      controller: _tabs,
+                      children: [
+                        _threadList(_threads),
+                        _threadList(_replies),
+                        _threadList(_favorites),
+                        _threadList(_history),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _threadList(List<ThreadRow> list) => list.isEmpty
+      ? const EmptyState(message: '暂无记录')
+      : ListView.separated(
+          itemCount: list.length,
+          separatorBuilder: (_, _) => const Divider(height: 1),
+          itemBuilder: (_, i) => ThreadTile(thread: list[i]),
+        );
+}
+
+class _RoleBadge extends StatelessWidget {
+  const _RoleBadge({
+    required this.label,
+    required this.color,
+    required this.text,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color color;
+  final Color text;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ActionChip(
+        avatar: Icon(icon, size: 16, color: text),
+        label: Text(label, style: TextStyle(color: text, fontWeight: FontWeight.w600)),
+        backgroundColor: color,
+        onPressed: onTap,
+      );
+}
