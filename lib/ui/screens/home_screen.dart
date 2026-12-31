@@ -110,6 +110,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _page.jumpToPage(0);
       }
     } catch (e) {
+      // 后端新接口尚未部署时（/:fid 捕获并返回「fid 参数错误」），
+      // 降级展示看板最新主题，保证首页可用；新接口上线后自动恢复无限加载。
+      if ('$e'.contains('fid 参数错误')) {
+        try {
+          final banners = await _repo.dashboardImages();
+          final fallback = await _repo.dashboardThreads();
+          if (!mounted) return;
+          setState(() {
+            _banners = banners;
+            _threads = fallback;
+            _hasMore = false;
+            _bannerIndex = 0;
+            _loading = false;
+          });
+          return;
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _error = '$e';
@@ -243,7 +260,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Column(
       children: [
         SizedBox(
-          height: 232,
+          height: 220,
           child: Listener(
             onPointerDown: (_) => _bannerDragging = true,
             onPointerUp: (_) => _bannerDragging = false,
@@ -293,8 +310,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
+              SizedBox(
+                height: 172,
+                width: double.infinity,
                 child: CachedNetworkImage(
                   imageUrl: item.url,
                   width: double.infinity,
