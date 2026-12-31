@@ -43,9 +43,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _repo = ref.read(repositoryProvider);
     _scroll.addListener(_onScroll);
     _page.addListener(_onBannerPageChanged);
-    _page.position.isScrollingNotifier.addListener(() {
-      _bannerDragging = _page.position.isScrollingNotifier.value;
-    });
     _autoPlay = Timer.periodic(const Duration(seconds: 4), (_) => _nextBanner());
     _load();
   }
@@ -247,12 +244,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       children: [
         SizedBox(
           height: 232,
-          child: PageView.builder(
-            controller: _page,
-            itemCount: _banners.length,
-            onPageChanged: (index) => _bannerIndex = index,
-            itemBuilder: (context, index) =>
-                _bannerCard(context, _banners[index], scheme),
+          child: Listener(
+            onPointerDown: (_) => _bannerDragging = true,
+            onPointerUp: (_) => _bannerDragging = false,
+            onPointerCancel: (_) => _bannerDragging = false,
+            child: PageView.builder(
+              controller: _page,
+              itemCount: _banners.length,
+              onPageChanged: (index) => _bannerIndex = index,
+              itemBuilder: (context, index) =>
+                  _bannerCard(context, _banners[index], scheme),
+            ),
           ),
         ),
         if (_banners.length > 1)
