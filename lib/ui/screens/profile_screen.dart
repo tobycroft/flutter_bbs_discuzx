@@ -7,6 +7,7 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
 import '../../state/site_controller.dart';
+import '../../state/update_controller.dart';
 import '../widgets/common.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -214,6 +215,43 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                         title: const Text('站长留言板'),
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () => context.push('/guestbook'),
+                      ),
+                      Consumer(
+                        builder: (context, ref, _) {
+                          final update = ref.watch(updateProvider);
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.system_update_alt_outlined),
+                            title: const Text('检查更新'),
+                            subtitle: update.currentVersion.isEmpty
+                                ? null
+                                : Text('当前版本 ${update.currentVersion}',
+                                    style: const TextStyle(fontSize: 11)),
+                            trailing: update.busy
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.chevron_right_rounded),
+                            onTap: update.busy
+                                ? null
+                                : () async {
+                                    await ref
+                                        .read(updateProvider.notifier)
+                                        .check(manual: true);
+                                    if (mounted &&
+                                        context.mounted &&
+                                        !ref.read(updateProvider).showDialog) {
+                                      final err = ref.read(updateProvider).error;
+                                      if (err.isEmpty) {
+                                        showToast(context, '已是最新版本');
+                                      }
+                                    }
+                                  },
+                          );
+                        },
                       ),
                     ],
                   ),

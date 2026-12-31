@@ -6,6 +6,8 @@ import 'config/theme.dart';
 import 'router/app_router.dart';
 import 'state/auth_controller.dart';
 import 'state/site_controller.dart';
+import 'state/update_controller.dart';
+import 'ui/widgets/update_dialog.dart';
 
 class BbsApp extends ConsumerStatefulWidget {
   const BbsApp({super.key});
@@ -22,6 +24,7 @@ class _BbsAppState extends ConsumerState<BbsApp> {
   void initState() {
     super.initState();
     _router = createAppRouter(ref, _authTick);
+    ref.read(updateProvider.notifier).scheduleAutoCheck();
   }
 
   @override
@@ -57,7 +60,12 @@ class _BbsAppState extends ConsumerState<BbsApp> {
             child: Scaffold(body: Center(child: CircularProgressIndicator())),
           );
         }
-        return child ?? const SizedBox.shrink();
+        return Stack(
+          children: [
+            child ?? const SizedBox.shrink(),
+            const UpdatePromptOverlay(),
+          ],
+        );
       },
     );
   }

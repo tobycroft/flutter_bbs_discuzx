@@ -86,12 +86,39 @@ jobs:
       - name: Package artifacts
         run: |
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/bbs_discuzx-${TAG}.apk"
-          cp build/app/outputs/bundle/release/app-release.aab "dist/bbs_discuzx-${TAG}.aab"
-          (cd build/web && zip -qr "$OLDPWD/dist/bbs_discuzx-web-${TAG}.zip" .)
+          APK_NAME="bbs_discuzx-${TAG}.apk"
+          AAB_NAME="bbs_discuzx-${TAG}.aab"
+          WEB_NAME="bbs_discuzx-web-${TAG}.zip"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/${APK_NAME}"
+          cp build/app/outputs/bundle/release/app-release.aab "dist/${AAB_NAME}"
+          (cd build/web && zip -qr "$OLDPWD/dist/${WEB_NAME}" .)
+          APK_SHA=$(sha256sum "dist/${APK_NAME}" | awk '{print $1}')
+          APK_SIZE=$(stat -c%s "dist/${APK_NAME}")
+          VERSION_NAME=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)
+          PUBLISHED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          # 客户端自动更新读取此清单；version_code 与 APK versionCode 一致。
+          python3 - "$TAG" "$BUILD_NUMBER" "$VERSION_NAME" "$APK_NAME" "$APK_SHA" "$APK_SIZE" "$PUBLISHED_AT" <<'PY'
+          import json, os, sys
+          tag, build_number, version_name, apk_name, apk_sha, apk_size, published_at = sys.argv[1:8]
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+          data = {
+              "version_code": int(build_number),
+              "version_name": version_name,
+              "tag": tag,
+              "apk_url": f"{base}/{apk_name}",
+              "apk_sha256": apk_sha,
+              "apk_size": int(apk_size),
+              "mandatory": False,
+              "min_supported": 1,
+              "notes": f"bbs_discuzx {tag}",
+              "published_at": published_at,
+          }
+          with open("dist/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          PY
           (cd dist && sha256sum *.apk *.aab *.zip > SHA256SUMS)
+          cat dist/version.json
           ls -lh dist
-          cat dist/SHA256SUMS
 
       - name: Create Release
         uses: softprops/action-gh-release@v3
@@ -103,4 +130,5 @@ jobs:
             dist/bbs_discuzx-${{ env.TAG }}.apk
             dist/bbs_discuzx-${{ env.TAG }}.aab
             dist/bbs_discuzx-web-${{ env.TAG }}.zip
+            dist/version.json
             dist/SHA256SUMS

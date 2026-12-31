@@ -43,6 +43,9 @@ dependencies:
   flutter_html: ^3.0.0
   intl: ^0.20.3
   url_launcher: ^6.3.3
+  package_info_plus: ^10.2.2
+  path_provider: ^2.1.7
+  crypto: ^3.0.8
 
 # flutter_html 3.0.0 依赖 html 0.15.5 的 query_selector.matches(String) 签名；
 # 更高版本 html 改为 SelectorGroup 会导致编译失败，故固定兼容版本。
