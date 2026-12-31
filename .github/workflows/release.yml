@@ -1,0 +1,108 @@
+name: Build Release
+
+# 线上版本统一由 workflow 自打包：push main 或手动触发后，
+# 执行 analyze/test，构建 Android release APK/AAB 与 Web release 包，
+# 生成 SHA256 校验和并发布到 GitHub Release，线上分发直接取 Release 产物。
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - '.github/workflows/dependency-auto-merge.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-flutter_bbs_discuzx
+  cancel-in-progress: false
+
+env:
+  # 线上正式站同域 /api；可用仓库 Variables 覆盖（例如联调环境）。
+  BBS_API_BASE_URL: ${{ vars.BBS_API_BASE_URL || 'https://stboy.tuuz.fun/api' }}
+  BBS_WS_URL: ${{ vars.BBS_WS_URL || 'wss://stboy.tuuz.fun/ws' }}
+  FLUTTER_VERSION: '3.47.2'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      # 保证 Android SDK cmdline-tools 与 license 就绪（appbundle 会校验 debug symbols）。
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Generate version
+        run: |
+          echo "TAG=v$(date +%Y%m%d%H%M%S)" >> "$GITHUB_ENV"
+          # Android versionCode 需小于 2100000000，使用 Unix 秒保证每次发布递增。
+          echo "BUILD_NUMBER=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Build Android release APK
+        run: |
+          flutter build apk --release \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=BBS_API_BASE_URL="$BBS_API_BASE_URL" \
+            --dart-define=BBS_WS_URL="$BBS_WS_URL"
+
+      - name: Build Android release App Bundle
+        run: |
+          flutter build appbundle --release \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=BBS_API_BASE_URL="$BBS_API_BASE_URL" \
+            --dart-define=BBS_WS_URL="$BBS_WS_URL"
+
+      - name: Build Web release
+        run: |
+          flutter build web --release \
+            --dart-define=BBS_API_BASE_URL="$BBS_API_BASE_URL" \
+            --dart-define=BBS_WS_URL="$BBS_WS_URL"
+
+      - name: Package artifacts
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/bbs_discuzx-${TAG}.apk"
+          cp build/app/outputs/bundle/release/app-release.aab "dist/bbs_discuzx-${TAG}.aab"
+          (cd build/web && zip -qr "$OLDPWD/dist/bbs_discuzx-web-${TAG}.zip" .)
+          (cd dist && sha256sum *.apk *.aab *.zip > SHA256SUMS)
+          ls -lh dist
+          cat dist/SHA256SUMS
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          name: bbs_discuzx ${{ env.TAG }}
+          generate_release_notes: true
+          files: |
+            dist/bbs_discuzx-${{ env.TAG }}.apk
+            dist/bbs_discuzx-${{ env.TAG }}.aab
+            dist/bbs_discuzx-web-${{ env.TAG }}.zip
+            dist/SHA256SUMS
