@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -46,10 +46,8 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
-      # 保证 Android SDK cmdline-tools 与 license 就绪（appbundle 会校验 debug symbols）。
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
+      # ubuntu-latest 自带完整 Android SDK（含 cmdline-tools 与 license），
+      # appbundle 构建可直接校验/strip debug symbols。
       - name: Install dependencies
         run: flutter pub get
 
