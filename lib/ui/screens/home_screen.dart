@@ -12,6 +12,13 @@ import '../../state/site_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/display_mode.dart';
 
+/// 将播放条上的横向触点位置换算为轮播图索引（从左至右均分）。
+int bannerIndexFromX(double localX, double width, int count) {
+  if (count <= 0 || width <= 0) return 0;
+  final ratio = (localX / width).clamp(0.0, 1.0);
+  return (ratio * count).floor().clamp(0, count - 1);
+}
+
 /// 首页：顶部可左右滑动的轮播图（图片与 title 随动、点击进入主题），
 /// 下方为新贴列表，滚动接近底部时自动加载下一页（无限加载）。
 class HomeScreen extends ConsumerStatefulWidget {
@@ -75,6 +82,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       duration: const Duration(milliseconds: 400),
       curve: Curves.easeInOut,
     );
+  }
+
+  /// 拖动底部播放条时，按触点所在的段直接切换上方轮播图。
+  void _selectBannerAt(Offset globalPosition, BuildContext stripContext) {
+    if (_banners.isEmpty) return;
+    final box = stripContext.findRenderObject() as RenderBox?;
+    if (box == null || box.size.width <= 0) return;
+    final localX = box.globalToLocal(globalPosition).dx;
+    final index = bannerIndexFromX(localX, box.size.width, _banners.length);
+    if (_page.hasClients) {
+      _page.jumpToPage(index);
+    }
+    if (index != _bannerIndex && mounted) {
+      setState(() => _bannerIndex = index);
+    }
   }
 
   void _onScroll() {
@@ -274,29 +296,81 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
         ),
-        if (_banners.length > 1)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(_banners.length, (index) {
-                final active = index == _bannerIndex;
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  width: active ? 14 : 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: active
-                        ? scheme.primary
-                        : scheme.outlineVariant.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                );
-              }),
-            ),
-          ),
+        _buildBannerStrip(scheme),
       ],
+    );
+  }
+
+  /// 独立出来的横向播放条：每张轮播图占一段（显示该图的一小部分），
+  /// 从左排到右组成一条；手指按住左右拖动即可切换上方图片。
+  Widget _buildBannerStrip(ColorScheme scheme) {
+    final count = _banners.length;
+    if (count < 2) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+      child: SizedBox(
+        height: 44,
+        child: LayoutBuilder(
+          builder: (stripContext, _) {
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragDown: (d) {
+                _bannerDragging = true;
+                _selectBannerAt(d.globalPosition, stripContext);
+              },
+              onHorizontalDragStart: (d) {
+                _bannerDragging = true;
+                _selectBannerAt(d.globalPosition, stripContext);
+              },
+              onHorizontalDragUpdate: (d) =>
+                  _selectBannerAt(d.globalPosition, stripContext),
+              onHorizontalDragEnd: (_) => _bannerDragging = false,
+              onHorizontalDragCancel: () => _bannerDragging = false,
+              onTapDown: (d) => _selectBannerAt(d.globalPosition, stripContext),
+              child: Row(
+                children: List.generate(count, (index) {
+                  final active = index == _bannerIndex;
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(right: index == count - 1 ? 0 : 3),
+                      child: _stripSegment(_banners[index], active, scheme),
+                    ),
+                  );
+                }),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _stripSegment(BannerItem item, bool active, ColorScheme scheme) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          CachedNetworkImage(
+            imageUrl: item.url,
+            fit: BoxFit.cover,
+            placeholder: (_, _) =>
+                Container(color: scheme.surfaceContainerHighest),
+            errorWidget: (_, _, _) =>
+                Container(color: scheme.surfaceContainerHighest),
+          ),
+          if (!active)
+            Container(color: scheme.scrim.withValues(alpha: 0.45)),
+          if (active)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(height: 3, color: scheme.primary),
+            ),
+        ],
+      ),
     );
   }
 
