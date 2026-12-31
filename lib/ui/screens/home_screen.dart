@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +8,7 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
 import '../../state/site_controller.dart';
+import '../widgets/animated_image.dart';
 import '../widgets/common.dart';
 import '../widgets/display_mode.dart';
 
@@ -200,12 +200,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 padding: const EdgeInsets.only(right: 8),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
-                  child: Image.network(
-                    site.info.siteLogo,
+                  child: AnimatedImage(
+                    url: site.info.siteLogo,
                     width: 28,
                     height: 28,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    placeholder: (_) => const SizedBox(width: 28, height: 28),
+                    errorBuilder: (_, _) => const SizedBox.shrink(),
                   ),
                 ),
               ),
@@ -352,12 +353,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedNetworkImage(
-            imageUrl: item.url,
+          AnimatedImage(
+            url: item.url,
             fit: BoxFit.cover,
-            placeholder: (_, _) =>
+            placeholder: (_) =>
                 Container(color: scheme.surfaceContainerHighest),
-            errorWidget: (_, _, _) =>
+            errorBuilder: (_, _) =>
                 Container(color: scheme.surfaceContainerHighest),
           ),
           if (!active)
@@ -387,11 +388,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               SizedBox(
                 height: 172,
                 width: double.infinity,
-                child: CachedNetworkImage(
-                  imageUrl: item.url,
+                child: AnimatedImage(
+                  url: item.url,
                   width: double.infinity,
                   fit: BoxFit.cover,
-                  placeholder: (_, _) => Container(
+                  placeholder: (_) => Container(
                     color: scheme.surfaceContainerHighest,
                     alignment: Alignment.center,
                     child: const SizedBox(
@@ -400,7 +401,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   ),
-                  errorWidget: (_, _, _) => Container(
+                  errorBuilder: (_, _) => Container(
                     color: scheme.surfaceContainerHighest,
                     alignment: Alignment.center,
                     child: Icon(

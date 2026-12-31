@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
 import '../../data/models.dart';
+import 'animated_image.dart';
 
 void showToast(BuildContext context, String message, {bool error = false}) {
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -124,13 +124,13 @@ class Avatar extends StatelessWidget {
     );
     if (url == null || url!.isEmpty || !url!.startsWith('http')) return fallback;
     return ClipOval(
-      child: CachedNetworkImage(
-        imageUrl: url!,
+      child: AnimatedImage(
+        url: url!,
         width: radius * 2,
         height: radius * 2,
         fit: BoxFit.cover,
-        placeholder: (_, _) => fallback,
-        errorWidget: (_, _, _) => fallback,
+        placeholder: (_) => fallback,
+        errorBuilder: (_, _) => fallback,
       ),
     );
   }
@@ -165,17 +165,17 @@ class RichHtml extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: CachedNetworkImage(
-                    imageUrl: src,
+                  child: AnimatedImage(
+                    url: src,
                     width: double.infinity,
                     fit: BoxFit.cover,
-                    placeholder: (_, _) => Container(
+                    placeholder: (_) => Container(
                       height: 120,
                       color: scheme.surfaceContainerHighest,
                       alignment: Alignment.center,
                       child: const CircularProgressIndicator(strokeWidth: 2),
                     ),
-                    errorWidget: (_, _, _) => Container(
+                    errorBuilder: (_, _) => Container(
                       height: 80,
                       color: scheme.surfaceContainerHighest,
                       alignment: Alignment.center,

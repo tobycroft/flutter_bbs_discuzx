@@ -8,6 +8,7 @@ import '../../config/api_config.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
+import '../widgets/animated_image.dart';
 import '../widgets/common.dart';
 
 class CaptchaImage extends StatelessWidget {
@@ -23,12 +24,13 @@ class CaptchaImage extends StatelessWidget {
     if (image.startsWith('data:') && image.contains('base64,')) {
       final b64 = image.split('base64,').last;
       try {
-        content = Image.memory(
-          base64Decode(b64),
+        content = AnimatedImage(
+          bytes: base64Decode(b64),
           height: 44,
           width: 96,
           fit: BoxFit.contain,
-          gaplessPlayback: true,
+          placeholder: (_) => const SizedBox(width: 96, height: 44),
+          errorBuilder: (_, _) => Icon(Icons.refresh_rounded, color: scheme.primary),
         );
       } catch (_) {
         content = Icon(Icons.refresh_rounded, color: scheme.primary);
