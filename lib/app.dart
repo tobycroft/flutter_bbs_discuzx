@@ -54,15 +54,15 @@ class _BbsAppState extends ConsumerState<BbsApp> {
       routerConfig: _router,
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
-        if (auth.initializing) {
-          return const Directionality(
-            textDirection: TextDirection.ltr,
-            child: Scaffold(body: Center(child: CircularProgressIndicator())),
-          );
-        }
         return Stack(
           children: [
-            child ?? const SizedBox.shrink(),
+            if (auth.initializing)
+              const Directionality(
+                textDirection: TextDirection.ltr,
+                child: Scaffold(body: Center(child: CircularProgressIndicator())),
+              )
+            else
+              child ?? const SizedBox.shrink(),
             const UpdatePromptOverlay(),
           ],
         );
