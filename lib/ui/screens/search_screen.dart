@@ -5,12 +5,18 @@ import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../state/search_history.dart';
 import '../widgets/common.dart';
+import '../widgets/turnstile_widget.dart';
 
 /// 搜索页：历史记录/结果在上方，搜索框固定在底部 Dock 栏上方。
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key, this.initialKeyword = ''});
+  const SearchScreen({
+    super.key,
+    this.initialKeyword = '',
+    this.turnstileController,
+  });
 
   final String initialKeyword;
+  final TurnstileController? turnstileController;
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -20,6 +26,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   late final AppRepository _repo;
   late final SearchHistoryStore _historyStore;
   final _controller = TextEditingController();
+  late final TurnstileController _turnstile;
+  late final bool _ownsTurnstile;
+  bool _pendingVerify = false;
+  bool _initialSearchDone = false;
   List<String> _history = [];
   List<ThreadRow> _results = [];
   String _keyword = '';
@@ -35,9 +45,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.initState();
     _repo = ref.read(repositoryProvider);
     _historyStore = ref.read(searchHistoryProvider);
+    _ownsTurnstile = widget.turnstileController == null;
+    _turnstile = widget.turnstileController ?? TurnstileController();
     _controller.addListener(_onTextChanged);
+    _turnstile.token.addListener(_onTurnstileToken);
     _loadHistory();
-    if (widget.initialKeyword.trim().isNotEmpty) {
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialSearchDone && widget.initialKeyword.trim().isNotEmpty) {
+      _initialSearchDone = true;
       _search(keyword: widget.initialKeyword);
     }
   }
@@ -45,8 +64,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void dispose() {
     _controller.removeListener(_onTextChanged);
+    _turnstile.token.removeListener(_onTurnstileToken);
     _controller.dispose();
+    if (_ownsTurnstile) _turnstile.dispose();
     super.dispose();
+  }
+
+  void _onTurnstileToken() {
+    if (_turnstile.current.isNotEmpty && _pendingVerify) {
+      _pendingVerify = false;
+      _search();
+    }
   }
 
   void _onTextChanged() {
@@ -87,6 +115,21 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         selection: TextSelection.collapsed(offset: kw.length),
       );
     }
+    final token = _turnstile.current;
+    if (token.isEmpty) {
+      _pendingVerify = true;
+      setState(() {
+        _hadText = true;
+        _keyword = kw;
+        _searched = true;
+        _loading = false;
+        _results = [];
+        _hasMore = false;
+        _error = '请完成人机验证后搜索';
+      });
+      return;
+    }
+    _pendingVerify = false;
     setState(() {
       _hadText = true;
       _keyword = kw;
@@ -101,7 +144,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final history = await _historyStore.record(kw);
     if (mounted) setState(() => _history = history);
     try {
-      final res = await _repo.searchAll(kw);
+      final res = await _repo.searchAll(kw, turnstileToken: token);
       if (!mounted) return;
       setState(() {
         _results = res.list;
@@ -115,6 +158,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         _error = '$e';
         _loading = false;
       });
+      if ('$e'.contains('人机验证')) await _turnstile.reset();
     }
   }
 
@@ -122,7 +166,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (_loadingMore || !_hasMore || _keyword.isEmpty || _beforeTid <= 0) return;
     setState(() => _loadingMore = true);
     try {
-      final res = await _repo.searchAll(_keyword, beforeTid: _beforeTid);
+      final res = await _repo.searchAll(_keyword,
+          beforeTid: _beforeTid, turnstileToken: _turnstile.current);
       if (!mounted) return;
       setState(() {
         _results.addAll(res.list);
@@ -130,9 +175,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         if (res.list.isNotEmpty) _beforeTid = res.list.last.tid;
         _loadingMore = false;
       });
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       setState(() => _loadingMore = false);
+      if ('$e'.contains('人机验证')) await _turnstile.reset();
     }
   }
 
@@ -154,6 +200,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       body: Column(
         children: [
           Expanded(child: _buildContent()),
+          TurnstileWidget(controller: _turnstile),
           _buildBottomSearchBar(scheme),
         ],
       ),

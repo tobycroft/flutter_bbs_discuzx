@@ -103,16 +103,14 @@ class AuthNotifier extends Notifier<AuthState> {
   Future<UserProfile> login({
     required String username,
     required String password,
-    required String captchaId,
-    required String captchaCode,
+    required String turnstileToken,
   }) async {
     state = state.copyWith(busy: true);
     try {
       final data = await _repo.login(
         username: username,
         password: password,
-        captchaId: captchaId,
-        captchaCode: captchaCode,
+        turnstileToken: turnstileToken,
       );
       final uid = '${data['uid'] ?? ''}';
       final token = '${data['token'] ?? ''}';
@@ -135,16 +133,14 @@ class AuthNotifier extends Notifier<AuthState> {
   Future<UserProfile> register({
     required String username,
     required String password,
-    required String captchaId,
-    required String captchaCode,
+    required String turnstileToken,
   }) async {
     state = state.copyWith(busy: true);
     try {
       final data = await _repo.register(
         username: username,
         password: password,
-        captchaId: captchaId,
-        captchaCode: captchaCode,
+        turnstileToken: turnstileToken,
       );
       final uid = '${data['uid'] ?? ''}';
       final token = '${data['token'] ?? ''}';

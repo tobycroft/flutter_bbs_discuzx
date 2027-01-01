@@ -117,6 +117,7 @@ class _FakeRepo extends AppRepository {
     int fid = 0,
     int beforeTid = 0,
     int limit = 20,
+    String turnstileToken = '',
   }) async =>
       SearchResult(
         list: [

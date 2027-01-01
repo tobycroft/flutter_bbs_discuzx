@@ -27,14 +27,12 @@ class AppRepository {
   Future<Map<String, dynamic>> login({
     required String username,
     required String password,
-    required String captchaId,
-    required String captchaCode,
+    required String turnstileToken,
   }) async {
     final data = await _api.post('/auth/login', data: {
       'username': username,
       'password': password,
-      'captcha_id': captchaId,
-      'captcha_code': captchaCode,
+      'turnstile_token': turnstileToken,
       'client': ApiConfig.loginChannel,
     });
     return asMap(data);
@@ -43,14 +41,12 @@ class AppRepository {
   Future<Map<String, dynamic>> register({
     required String username,
     required String password,
-    required String captchaId,
-    required String captchaCode,
+    required String turnstileToken,
   }) async {
     final data = await _api.post('/auth/register', data: {
       'username': username,
       'password': password,
-      'captcha_id': captchaId,
-      'captcha_code': captchaCode,
+      'turnstile_token': turnstileToken,
       'client': ApiConfig.loginChannel,
     });
     return asMap(data);
@@ -274,13 +270,18 @@ class AppRepository {
     int fid = 0,
     int beforeTid = 0,
     int limit = 20,
+    String turnstileToken = '',
   }) async {
-    return SearchResult.fromJson(await _api.get('/search', queryParameters: {
-      'keyword': keyword,
-      'fid': fid,
-      'before_tid': beforeTid,
-      'limit': limit,
-    }));
+    return SearchResult.fromJson(await _api.get('/search',
+        queryParameters: {
+          'keyword': keyword,
+          'fid': fid,
+          'before_tid': beforeTid,
+          'limit': limit,
+        },
+        headers: turnstileToken.isEmpty
+            ? null
+            : {'X-Turnstile-Token': turnstileToken}));
   }
 
   // ---------------- 留言板 ----------------

@@ -9,11 +9,13 @@ import 'package:bbs_discuzx/data/models.dart';
 import 'package:bbs_discuzx/data/repositories.dart';
 import 'package:bbs_discuzx/state/search_history.dart';
 import 'package:bbs_discuzx/ui/screens/search_screen.dart';
+import 'package:bbs_discuzx/ui/widgets/turnstile_widget.dart';
 
 class _SearchRepo extends AppRepository {
-  _SearchRepo(this.keywords) : super(ApiClient());
+  _SearchRepo(this.keywords, this.tokens) : super(ApiClient());
 
   final List<String> keywords;
+  final List<String> tokens;
 
   @override
   Future<SearchResult> searchAll(
@@ -21,8 +23,10 @@ class _SearchRepo extends AppRepository {
     int fid = 0,
     int beforeTid = 0,
     int limit = 20,
+    String turnstileToken = '',
   }) async {
     keywords.add(keyword);
+    tokens.add(turnstileToken);
     return SearchResult(
       list: [
         ThreadRow.fromJson({'tid': 101, 'title': '搜索结果主题'}),
@@ -53,14 +57,17 @@ void main() {
       searchHistoryKey: ['历史关键词'],
     });
     final queried = <String>[];
-    final repo = _SearchRepo(queried);
+    final tokens = <String>[];
+    final repo = _SearchRepo(queried, tokens);
+    final turnstile = TurnstileController()..token.value = 'mock-token';
+    addTearDown(turnstile.dispose);
 
     Future<void> pumpSearch() => tester.pumpWidget(
           ProviderScope(
             overrides: [repositoryProvider.overrideWithValue(repo)],
             child: MaterialApp(
               theme: AppTheme.light(),
-              home: const SearchScreen(),
+              home: SearchScreen(turnstileController: turnstile),
             ),
           ),
         );
@@ -81,6 +88,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(queried, ['新关键词']);
+    expect(tokens, ['mock-token']);
     expect(find.text('搜索结果主题'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -88,5 +96,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新关键词'), findsOneWidget);
     expect(find.text('历史关键词'), findsOneWidget);
+  });
+
+  testWidgets('未完成人机验证时拦截搜索，拿到 token 后自动搜索', (tester) async {
+    SharedPreferences.setMockInitialValues({searchHistoryKey: []});
+    final queried = <String>[];
+    final tokens = <String>[];
+    final repo = _SearchRepo(queried, tokens);
+    final turnstile = TurnstileController();
+    addTearDown(turnstile.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [repositoryProvider.overrideWithValue(repo)],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: SearchScreen(
+            initialKeyword: '待验证词',
+            turnstileController: turnstile,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('请完成人机验证后搜索'), findsOneWidget);
+    expect(queried, isEmpty);
+
+    turnstile.token.value = 'fresh-token';
+    await tester.pumpAndSettle();
+
+    expect(queried, ['待验证词']);
+    expect(tokens, ['fresh-token']);
+    expect(find.text('搜索结果主题'), findsOneWidget);
   });
 }

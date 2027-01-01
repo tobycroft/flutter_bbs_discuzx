@@ -2,11 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../data/models.dart';
-import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
 import '../widgets/common.dart';
-import 'login_screen.dart';
+import '../widgets/turnstile_widget.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
@@ -16,56 +14,27 @@ class RegisterScreen extends ConsumerStatefulWidget {
 }
 
 class _RegisterScreenState extends ConsumerState<RegisterScreen> {
-  late final AppRepository _repo;
   final _username = TextEditingController();
   final _password = TextEditingController();
-  final _captcha = TextEditingController();
-  CaptchaData _captchaData = const CaptchaData();
-  bool _loadingCaptcha = true;
+  final _turnstile = TurnstileController();
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _repo = ref.read(repositoryProvider);
-    _loadCaptcha();
-  }
 
   @override
   void dispose() {
     _username.dispose();
     _password.dispose();
-    _captcha.dispose();
+    _turnstile.dispose();
     super.dispose();
   }
 
-  Future<void> _loadCaptcha() async {
-    setState(() {
-      _loadingCaptcha = true;
-      _error = null;
-    });
-    try {
-      final data = await _repo.captcha();
-      if (!mounted) return;
-      setState(() {
-        _captchaData = data;
-        _captcha.clear();
-        _loadingCaptcha = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingCaptcha = false;
-        _error = '验证码加载失败：$e';
-      });
-    }
-  }
-
   Future<void> _submit() async {
-    if (_username.text.trim().length < 3 ||
-        _password.text.length < 6 ||
-        _captcha.text.trim().isEmpty) {
-      showToast(context, '用户名至少 3 位、密码至少 6 位，并填写验证码', error: true);
+    if (_username.text.trim().length < 3 || _password.text.length < 6) {
+      showToast(context, '用户名至少 3 位、密码至少 6 位', error: true);
+      return;
+    }
+    final token = _turnstile.current;
+    if (token.isEmpty) {
+      showToast(context, '请完成人机验证', error: true);
       return;
     }
     setState(() => _error = null);
@@ -73,8 +42,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       await ref.read(authProvider.notifier).register(
             username: _username.text.trim(),
             password: _password.text,
-            captchaId: _captchaData.id,
-            captchaCode: _captcha.text.trim(),
+            turnstileToken: token,
           );
       if (!mounted) return;
       final redirect = safeRedirect(
@@ -84,7 +52,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
-      await _loadCaptcha();
+      await _turnstile.reset();
     }
   }
 
@@ -123,32 +91,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _captcha,
-                        maxLength: 4,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '验证码',
-                          counterText: '',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _loadingCaptcha
-                        ? const SizedBox(
-                            width: 100,
-                            height: 46,
-                            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                          )
-                        : CaptchaImage(
-                            image: _captchaData.image,
-                            onTap: _loadCaptcha,
-                          ),
-                  ],
-                ),
+                TurnstileWidget(controller: _turnstile),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
                   Container(

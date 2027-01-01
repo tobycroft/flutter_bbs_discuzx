@@ -102,11 +102,13 @@ class ApiClient {
   Future<dynamic> get(
     String path, {
     Map<String, dynamic>? queryParameters,
+    Map<String, String>? headers,
     CancelToken? cancelToken,
   }) =>
       _run(() => _dio.get<dynamic>(
             path,
             queryParameters: queryParameters,
+            options: headers == null ? null : Options(headers: headers),
             cancelToken: cancelToken,
           ));
 

@@ -5,11 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../config/api_config.dart';
-import '../../data/models.dart';
-import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
 import '../widgets/animated_image.dart';
 import '../widgets/common.dart';
+import '../widgets/turnstile_widget.dart';
 
 class CaptchaImage extends StatelessWidget {
   const CaptchaImage({super.key, required this.image, this.onTap});
@@ -62,56 +61,27 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  late final AppRepository _repo;
   final _username = TextEditingController();
   final _password = TextEditingController();
-  final _captcha = TextEditingController();
-  CaptchaData _captchaData = const CaptchaData();
-  bool _loadingCaptcha = true;
+  final _turnstile = TurnstileController();
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _repo = ref.read(repositoryProvider);
-    _loadCaptcha();
-  }
 
   @override
   void dispose() {
     _username.dispose();
     _password.dispose();
-    _captcha.dispose();
+    _turnstile.dispose();
     super.dispose();
   }
 
-  Future<void> _loadCaptcha() async {
-    setState(() {
-      _loadingCaptcha = true;
-      _error = null;
-    });
-    try {
-      final data = await _repo.captcha();
-      if (!mounted) return;
-      setState(() {
-        _captchaData = data;
-        _captcha.clear();
-        _loadingCaptcha = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingCaptcha = false;
-        _error = '验证码加载失败：$e';
-      });
-    }
-  }
-
   Future<void> _submit() async {
-    if (_username.text.trim().isEmpty ||
-        _password.text.isEmpty ||
-        _captcha.text.trim().isEmpty) {
-      showToast(context, '请填写用户名、密码和验证码', error: true);
+    if (_username.text.trim().isEmpty || _password.text.isEmpty) {
+      showToast(context, '请填写用户名和密码', error: true);
+      return;
+    }
+    final token = _turnstile.current;
+    if (token.isEmpty) {
+      showToast(context, '请完成人机验证', error: true);
       return;
     }
     setState(() => _error = null);
@@ -119,8 +89,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       await ref.read(authProvider.notifier).login(
             username: _username.text.trim(),
             password: _password.text,
-            captchaId: _captchaData.id,
-            captchaCode: _captcha.text.trim(),
+            turnstileToken: token,
           );
       if (!mounted) return;
       final redirect = safeRedirect(
@@ -130,7 +99,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
-      await _loadCaptcha();
+      await _turnstile.reset();
     }
   }
 
@@ -178,34 +147,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _captcha,
-                        maxLength: 4,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '验证码（4帧字符）',
-                          counterText: '',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _loadingCaptcha
-                        ? const SizedBox(
-                            width: 100,
-                            height: 46,
-                            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                          )
-                        : CaptchaImage(
-                            image: _captchaData.image,
-                            onTap: _loadCaptcha,
-                          ),
-                  ],
-                ),
+                TurnstileWidget(controller: _turnstile),
                 const SizedBox(height: 6),
-                Text('依次记住每帧字符（共 4 位），点击图片可刷新',
+                Text('请完成人机验证后登录',
                     style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
