@@ -138,7 +138,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (_verifying) return null;
     _verifying = true;
     try {
-      final token = await (widget.verifyTurnstile ?? _showTurnstileDialog).call(context);
+      final token = widget.verifyTurnstile != null
+          ? await widget.verifyTurnstile!.call(context)
+          : await _showTurnstileDialog();
       if (!mounted || token == null || token.isEmpty) return null;
       _turnstileToken = token;
       return token;

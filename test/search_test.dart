@@ -108,7 +108,7 @@ void main() {
     expect(find.text('历史关键词'), findsOneWidget);
   });
 
-  testWidgets('取消验证不会发起搜索', (tester) async {
+  testWidgets('默认路径点击搜索弹出人机验证对话框，取消则不发请求', (tester) async {
     SharedPreferences.setMockInitialValues({searchHistoryKey: []});
     final queried = <String>[];
     final tokens = <String>[];
@@ -119,17 +119,23 @@ void main() {
         overrides: [repositoryProvider.overrideWithValue(repo)],
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: SearchScreen(verifyTurnstile: (_) async => null),
+          home: const SearchScreen(),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('人机验证'), findsNothing);
 
     await tester.enterText(find.byType(TextField), '未验证词');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
 
+    expect(find.text('人机验证'), findsOneWidget);
     expect(queried, isEmpty);
-    expect(find.text('搜索主题标题'), findsOneWidget);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('人机验证'), findsNothing);
+    expect(queried, isEmpty);
   });
 }
