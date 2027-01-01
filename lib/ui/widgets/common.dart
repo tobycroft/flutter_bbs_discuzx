@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/format.dart';
 import '../../data/models.dart';
+import '../../state/site_controller.dart';
 import 'animated_image.dart';
 
 /// 仅允许站内相对路径作为登录后的回跳目标，避免跳回登录页或站外地址。
@@ -175,11 +177,19 @@ class Avatar extends StatelessWidget {
   }
 }
 
-class RichHtml extends StatelessWidget {
-  const RichHtml({super.key, required this.html, this.onImageTap});
+class RichHtml extends ConsumerWidget {
+  const RichHtml({
+    super.key,
+    required this.html,
+    this.onImageTap,
+    this.fontSize,
+  });
 
   final String html;
   final void Function(String url)? onImageTap;
+
+  /// 覆盖正文字号；为空时跟随「我的」页的正文字号设置。用于设置弹窗实时预览。
+  final double? fontSize;
 
   /// Discuz 帖子正文统一用 <table><tbody><tr><td class="t_f">...</td></tr></tbody></table>
   /// 做版面包裹；flutter_html 3.0.0 会把 <table> 渲染成空白，导致正文与图片一起消失。
@@ -199,19 +209,76 @@ class RichHtml extends StatelessWidget {
     caseSensitive: false,
   );
 
+  static final RegExp _htmlTag = RegExp(r'<([a-zA-Z][\w-]*)([^>]*)>');
+  static final RegExp _fontSizeAttr = RegExp(
+    r'\s+size\s*=\s*(?:"[^"]*"|\x27[^\x27]*\x27|[^\s>]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _styleAttr = RegExp(
+    r'\s+style\s*=\s*(["\x27])(.*?)\1',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final RegExp _fontSizeDecl = RegExp(
+    r'^\s*font-size\s*:',
+    caseSensitive: false,
+  );
+  static final RegExp _styleBlock = RegExp(
+    r'<style\b[^>]*>.*?</style\s*>',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final RegExp _cssFontSizeDecl = RegExp(
+    r'font-size\s*:\s*[^;}]+',
+    caseSensitive: false,
+  );
+
+  /// 帖子富文本经常写死 `<font size="1">` 或 `style="font-size:10px"`，
+  /// 这些字号会覆盖 flutter_html 的 body 样式，使「正文字号」设置对小字失效。
+  /// 只剥离字号声明，保留颜色、字体等其他属性，让正文继承统一设定的字号；
+  /// h1/small/sub/sup 等标签的相对字号仍按比例随设定值缩放。
+  @visibleForTesting
+  static String stripHardcodedFontSizes(String raw) {
+    final stripped = raw.replaceAllMapped(_htmlTag, (match) {
+      final tag = match.group(1)!.toLowerCase();
+      var attrs = match.group(2) ?? '';
+      if (tag == 'font') {
+        attrs = attrs.replaceAll(_fontSizeAttr, '');
+      }
+      attrs = attrs.replaceAllMapped(_styleAttr, (styleMatch) {
+        final quote = styleMatch.group(1)!;
+        final css = styleMatch.group(2) ?? '';
+        final cleaned = css
+            .split(';')
+            .where((decl) => !_fontSizeDecl.hasMatch(decl))
+            .join(';');
+        return 'style=$quote$cleaned$quote';
+      });
+      return '<$tag$attrs>';
+    });
+    return stripped.replaceAllMapped(
+      _styleBlock,
+      (match) => match.group(0)!.replaceAll(_cssFontSizeDecl, ''),
+    );
+  }
+
   @visibleForTesting
   static String normalizeHtml(String raw) {
     final match = _discuzPostWrapper.firstMatch(raw);
     var body = match == null ? raw : (match.group(1)?.trim() ?? raw);
     body = body.replaceAll(_discuzIgnoreJsOp, '');
-    return body;
+    return stripHardcodedFontSizes(body);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final data = normalizeHtml(html);
     if (data.trim().isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
+    final configuredSize = ref.watch(siteProvider).contentFontSize;
+    final baseSize = (fontSize ?? configuredSize)
+        .clamp(minContentFontSize, maxContentFontSize);
+    final codeSize = (baseSize - 2).clamp(minContentFontSize, maxContentFontSize);
     return Html(
       data: data,
       extensions: [
@@ -258,7 +325,7 @@ class RichHtml extends StatelessWidget {
         'body': Style(
           margin: Margins.zero,
           padding: HtmlPaddings.zero,
-          fontSize: FontSize(15),
+          fontSize: FontSize(baseSize),
           lineHeight: LineHeight(1.6),
           color: scheme.onSurface,
         ),
@@ -278,9 +345,9 @@ class RichHtml extends StatelessWidget {
         'pre': Style(
           backgroundColor: scheme.surfaceContainerHighest,
           padding: HtmlPaddings.all(10),
-          fontSize: FontSize(13),
+          fontSize: FontSize(codeSize),
         ),
-        'code': Style(fontSize: FontSize(13)),
+        'code': Style(fontSize: FontSize(codeSize)),
       },
       onLinkTap: (url, _, _) {
         if (url != null && url.startsWith('http')) {

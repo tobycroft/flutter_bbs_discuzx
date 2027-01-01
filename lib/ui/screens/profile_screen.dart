@@ -9,6 +9,7 @@ import '../../state/auth_controller.dart';
 import '../../state/site_controller.dart';
 import '../../state/update_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/content_font_size_tile.dart';
 import '../widgets/display_mode.dart';
 import '../widgets/proxy_settings_tile.dart';
 
@@ -122,6 +123,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
               margin: const EdgeInsets.symmetric(horizontal: 14),
               child: Column(
                 children: [
+                  const ContentFontSizeTile(),
                   const ProxySettingsTile(),
                   ListTile(
                     dense: true,
@@ -225,6 +227,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                           const DisplayModeSegment(),
                         ],
                       ),
+                      const ContentFontSizeTile(contentPadding: EdgeInsets.zero),
                       const SizedBox(height: 10),
                       ListTile(
                         dense: true,

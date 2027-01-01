@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,26 +9,46 @@ import '../data/models.dart';
 import '../data/repositories.dart';
 
 const _themeKey = 'bbs_theme_mode';
+const _contentFontSizeKey = 'bbs_content_font_size';
+
+const double defaultContentFontSize = 15;
+const double minContentFontSize = 12;
+const double maxContentFontSize = 26;
+
+/// 解析并限定正文字号，兼容 SharedPreferences 中旧的 int / String 值。
+double? contentFontSizeFromRaw(Object? raw) {
+  final value = raw is num
+      ? raw.toDouble()
+      : raw is String
+          ? double.tryParse(raw)
+          : null;
+  if (value == null || !value.isFinite) return null;
+  return value.clamp(minContentFontSize, maxContentFontSize);
+}
 
 class SiteState {
   final SiteInfo info;
   final ThemeMode themeMode;
+  final double contentFontSize;
   final int unreadNotify;
 
   const SiteState({
     this.info = const SiteInfo(),
     this.themeMode = ThemeMode.system,
+    this.contentFontSize = defaultContentFontSize,
     this.unreadNotify = 0,
   });
 
   SiteState copyWith({
     SiteInfo? info,
     ThemeMode? themeMode,
+    double? contentFontSize,
     int? unreadNotify,
   }) =>
       SiteState(
         info: info ?? this.info,
         themeMode: themeMode ?? this.themeMode,
+        contentFontSize: contentFontSize ?? this.contentFontSize,
         unreadNotify: unreadNotify ?? this.unreadNotify,
       );
 }
@@ -41,13 +63,18 @@ class SiteNotifier extends Notifier<SiteState> {
     _repo = ref.watch(repositoryProvider);
     final cachedSite = AppRepository.cachedSite();
     final cachedTheme = Utils.instance.readMeta('theme_mode', (raw) => '$raw');
+    final cachedFontSize = Utils.instance.readMeta(
+      'content_font_size',
+      contentFontSizeFromRaw,
+    );
     Future.microtask(() async {
-      await _loadTheme();
+      await _loadPreferences();
       await Future.wait([loadSite(), refreshUnread()]);
     });
     return SiteState(
       info: cachedSite ?? const SiteInfo(),
       themeMode: themeFromRaw(cachedTheme),
+      contentFontSize: cachedFontSize ?? defaultContentFontSize,
     );
   }
 
@@ -57,14 +84,23 @@ class SiteNotifier extends Notifier<SiteState> {
         _ => ThemeMode.system,
       };
 
-  Future<void> _loadTheme() async {
+  Future<void> _loadPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_themeKey) ?? 'system';
-      await Utils.instance.writeMeta('theme_mode', raw);
-      state = state.copyWith(themeMode: themeFromRaw(raw));
+      final rawTheme = prefs.getString(_themeKey) ?? 'system';
+      final rawSize = prefs.getDouble(_contentFontSizeKey) ??
+          contentFontSizeFromRaw(prefs.getString(_contentFontSizeKey));
+      // 先恢复状态，不等待缓存写入；避免磁盘或平台通道延迟影响字号生效。
+      state = state.copyWith(
+        themeMode: themeFromRaw(rawTheme),
+        contentFontSize: rawSize ?? state.contentFontSize,
+      );
+      await Utils.instance.writeMeta('theme_mode', rawTheme);
+      if (rawSize != null) {
+        await Utils.instance.writeMeta('content_font_size', rawSize);
+      }
     } catch (_) {
-      // 默认自动模式（跟随系统）
+      // 默认自动模式与默认正文字号
     }
   }
 
@@ -82,6 +118,19 @@ class SiteNotifier extends Notifier<SiteState> {
     } catch (_) {
       // 忽略持久化失败
     }
+  }
+
+  Future<void> setContentFontSize(double size) async {
+    final clamped = contentFontSizeFromRaw(size) ?? defaultContentFontSize;
+    state = state.copyWith(contentFontSize: clamped);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_contentFontSizeKey, clamped);
+    } catch (_) {
+      // 忽略持久化失败
+    }
+    // meta 仅用于首帧缓存，不阻塞字号持久化与界面刷新（内部已吞掉异常）。
+    unawaited(Utils.instance.writeMeta('content_font_size', clamped));
   }
 
   Future<void> loadSite() async {
