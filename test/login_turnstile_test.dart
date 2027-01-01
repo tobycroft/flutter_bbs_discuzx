@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:bbs_discuzx/state/auth_controller.dart';
+import 'package:bbs_discuzx/state/site_controller.dart';
 import 'package:bbs_discuzx/ui/screens/login_screen.dart';
 import 'package:bbs_discuzx/ui/screens/register_screen.dart';
 
@@ -14,11 +15,22 @@ class _IdleAuth extends AuthNotifier {
   Future<void> restore() async {}
 }
 
+class _OpenSite extends SiteNotifier {
+  @override
+  SiteState build() => const SiteState();
+
+  @override
+  Future<void> loadSite() async {}
+}
+
 void main() {
   Future<void> pumpScreen(WidgetTester tester, Widget screen) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [authProvider.overrideWith(_IdleAuth.new)],
+        overrides: [
+          authProvider.overrideWith(_IdleAuth.new),
+          siteProvider.overrideWith(_OpenSite.new),
+        ],
         child: MaterialApp(home: screen),
       ),
     );

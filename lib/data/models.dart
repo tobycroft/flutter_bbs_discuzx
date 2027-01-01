@@ -8,6 +8,8 @@ class SiteInfo {
   final String siteLogo;
   final String siteTheme;
   final bool forumClosed;
+  final bool registrationEnabled;
+  final bool loginEnabled;
   final Map<String, dynamic> raw;
 
   const SiteInfo({
@@ -16,6 +18,8 @@ class SiteInfo {
     this.siteLogo = '',
     this.siteTheme = 'default',
     this.forumClosed = false,
+    this.registrationEnabled = true,
+    this.loginEnabled = true,
     this.raw = const {},
   });
 
@@ -27,6 +31,12 @@ class SiteInfo {
       siteLogo: asStr(m['site_logo']),
       siteTheme: asStr(m['site_theme'], 'default'),
       forumClosed: asBool(m['forum_closed']),
+      // 旧缓存缺少开关字段时按开启处理，避免网络异常时误报关闭。
+      registrationEnabled: m.containsKey('registration_enabled')
+          ? asBool(m['registration_enabled'])
+          : true,
+      loginEnabled:
+          m.containsKey('login_enabled') ? asBool(m['login_enabled']) : true,
       raw: m,
     );
   }

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../config/api_config.dart';
 import '../../state/auth_controller.dart';
+import '../../state/site_controller.dart';
 import '../widgets/animated_image.dart';
 import '../widgets/common.dart';
 import '../widgets/turnstile_widget.dart';
@@ -67,6 +68,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    // 进入登录页即刷新站点开关，避免等提交后才收到「登录已关闭」的提示。
+    Future.microtask(() => ref.read(siteProvider.notifier).loadSite());
+  }
+
+  @override
   void dispose() {
     _username.dispose();
     _password.dispose();
@@ -107,6 +115,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final busy = ref.watch(authProvider).busy;
+    final site = ref.watch(siteProvider).info;
     return Scaffold(
       appBar: AppBar(title: const Text('登录')),
       body: Center(
@@ -127,6 +136,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 Text('手机端控制台 · 与电脑端登录互不挤下线',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                if (!site.loginEnabled) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: scheme.errorContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text('登录已关闭，仅管理员可登录。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 13, color: scheme.onErrorContainer)),
+                  ),
+                ],
                 const SizedBox(height: 26),
                 TextField(
                   controller: _username,
@@ -170,21 +193,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   children: [
                     Text('还没有账号？',
                         style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-                    TextButton(
-                      onPressed: () {
-                        final redirect = safeRedirect(
-                          GoRouterState.of(context).uri.queryParameters['redirect'],
-                        );
-                        if (redirect == null) {
-                          context.push('/register');
-                        } else {
-                          context.push(
-                            '/register?redirect=${Uri.encodeComponent(redirect)}',
+                    if (site.registrationEnabled)
+                      TextButton(
+                        onPressed: () {
+                          final redirect = safeRedirect(
+                            GoRouterState.of(context).uri.queryParameters['redirect'],
                           );
-                        }
-                      },
-                      child: const Text('立即注册'),
-                    ),
+                          if (redirect == null) {
+                            context.push('/register');
+                          } else {
+                            context.push(
+                              '/register?redirect=${Uri.encodeComponent(redirect)}',
+                            );
+                          }
+                        },
+                        child: const Text('立即注册'),
+                      )
+                    else
+                      Text('注册已关闭',
+                          style: TextStyle(
+                              fontSize: 13, color: scheme.onSurfaceVariant)),
                   ],
                 ),
                 const SizedBox(height: 12),
