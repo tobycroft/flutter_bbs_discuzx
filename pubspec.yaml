@@ -48,6 +48,7 @@ dependencies:
   flutter_cache_manager: ^3.6.0
   webview_flutter: ^4.14.1
   socks5_proxy: ^2.1.2
+  permission_handler: ^13.1.1
 
 # flutter_html 3.0.0 依赖 html 0.15.5 的 query_selector.matches(String) 签名；
 # 更高版本 html 改为 SelectorGroup 会导致编译失败，故固定兼容版本。

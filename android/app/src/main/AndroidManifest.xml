@@ -3,6 +3,27 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 应用内自动更新安装 APK 所需 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 摄像头：仅在发帖/回复上传图片或直接拍照时申请 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- 麦克风：仅在语音输入/录音附件功能需要时申请 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 相册：仅在上传图片/附件、选择头像等上传内容时申请（Android 13+） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- 相册/存储：旧版 Android 读取媒体与文件 -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!-- 存储：将论坛图片与元数据缓存到 Download/discuz，避免重复从 CDN 下载；
+         缓存文件为混淆后的私有格式并带 .nomedia，不会进入系统相册。
+         Android 11+ 需在系统设置中授予“所有文件访问权限”后才可写入公共 Download。 -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <application
         android:label="${bbsAppName}"
         android:name="${applicationName}"

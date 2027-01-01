@@ -7,11 +7,29 @@ import 'package:path_provider/path_provider.dart';
 
 import 'proxy_manager.dart';
 
+/// AOSS 取件码解析结果。
+///
+/// 后端（AossTGW/app/v3/file/delivery.go、AossGoSdk/v3_pickup.go）签发的地址形如：
+///   https://image.tuuz.cc/file/{base64url(end|idOrMd5|sign)}.jpg
+/// 三段含义：
+///   1. end：秒级到期时间戳
+///   2. idOrMd5：附件自增 id（旧版服务端签发）或 32 位文件 MD5（新版本地签发）
+///   3. sign：md5(end|idOrMd5|secret)，随 end 变化的签名，【不是】文件唯一 ID
+class PickupCode {
+  const PickupCode({required this.end, required this.idOrMd5, required this.sign});
+
+  final String end;
+  final String idOrMd5;
+  final String sign;
+
+  String get fileId => idOrMd5.toLowerCase();
+}
+
 /// 论坛本地缓存工具。
 ///
-/// 图片统一按 AOSS 取件码里的文件唯一 ID（32 位 MD5，旧版为数字附件 ID）落盘，
-/// 不按临时 base64 文件名缓存；文件放在 APP 私有 support 目录且不带图片扩展名，
-/// 不会被系统相册/媒体库扫描到，同时避免每次从 CDN 重复下载。
+/// 图片按 AOSS 取件码里的稳定文件标识（idOrMd5）落盘，不按随到期时间变化的
+/// base64 临时文件名或签名缓存；落盘字节做轻量可逆混淆、存为无图片扩展名的
+/// `.bbs` 文件，并在目录放置 `.nomedia`，因此是纯缓存，不会被系统相册扫描或展示。
 class Utils {
   Utils._();
 
@@ -21,11 +39,16 @@ class Utils {
   static final RegExp _digits = RegExp(r'^[0-9]{1,20}$');
   static final RegExp _safeKey = RegExp(r'^[0-9a-fA-F]{1,32}$');
   static const int _maxImageBytes = 400 * 1024 * 1024;
+  static const String _cacheTag = 'BBSC1';
+  static const List<int> _obfuscationKey = [0x5A, 0xA7, 0x3C, 0xE1, 0x19, 0x8D, 0x62, 0xF4];
 
   Directory? _root;
   final Map<String, dynamic> _meta = {};
   final Map<String, Future<Uint8List>> _inflight = {};
   int _downloadCount = 0;
+
+  /// 当前实际使用的缓存根目录路径，供“系统说明”页面展示。
+  String get cacheRootPath => _root?.path ?? '(尚未初始化)';
 
   /// 启动时预加载私有缓存目录与元数据，保证首帧即可显示社区名称与版块。
   Future<void> init() async {
@@ -47,17 +70,60 @@ class Utils {
     }
   }
 
+  /// 缓存根目录：优先公共 Download/discuz/.cache，
+  /// Android 11+ 未获得“所有文件访问权限”时回退到 APP 外部私有目录。
   Future<Directory> _ensureRoot() async {
     final cached = _root;
     if (cached != null) return cached;
-    final base = await getApplicationSupportDirectory();
-    final root = Directory('${base.path}/.bbs_cache');
-    if (!root.existsSync()) root.createSync(recursive: true);
+    Directory? root;
+    for (final candidate in await _candidateRoots()) {
+      if (_tryWritable(candidate)) {
+        root = candidate;
+        break;
+      }
+    }
+    root ??= await getApplicationSupportDirectory();
     final images = Directory('${root.path}/images');
-    if (!images.existsSync()) images.createSync(recursive: true);
     final meta = Directory('${root.path}/meta');
-    if (!meta.existsSync()) meta.createSync(recursive: true);
+    images.createSync(recursive: true);
+    meta.createSync(recursive: true);
+    // 阻止系统媒体库/相册扫描缓存目录。
+    final nomedia = File('${root.path}/.nomedia');
+    if (!nomedia.existsSync()) {
+      try {
+        nomedia.writeAsStringSync('');
+      } catch (_) {}
+    }
     return _root = root;
+  }
+
+  Future<List<Directory>> _candidateRoots() async {
+    final candidates = <Directory>[
+      Directory('/sdcard/Download/discuz/.cache'),
+    ];
+    try {
+      final external = await getExternalStorageDirectory();
+      if (external != null) {
+        candidates.add(Directory('${external.path}/Download/discuz/.cache'));
+      }
+    } catch (_) {}
+    try {
+      final support = await getApplicationSupportDirectory();
+      candidates.add(Directory('${support.path}/.bbs_cache'));
+    } catch (_) {}
+    return candidates;
+  }
+
+  bool _tryWritable(Directory dir) {
+    try {
+      dir.createSync(recursive: true);
+      final probe = File('${dir.path}/.write_probe');
+      probe.writeAsStringSync('1');
+      probe.deleteSync();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 同步读取启动阶段已预加载的元数据（无磁盘 IO）。
@@ -85,14 +151,8 @@ class Utils {
     }
   }
 
-  /// 从 AOSS 临时取件地址解析文件唯一 ID。
-  ///
-  /// 后端签发的地址形如：
-  ///   https://image.tuuz.cc/file/{base64url(end|md5|sign)}.jpg
-  /// 旧版取件码第二段为数字附件 id，新版为 32 位文件 MD5；
-  /// 二者都在签名有效期内保持不变，而末尾的 base64 文件名会随到期时间变化。
-  /// 解析失败返回 null。
-  static String? extractFileId(String raw) {
+  /// 解析 AOSS 临时取件地址，返回 end / idOrMd5 / sign 三段。
+  static PickupCode? parsePickupCode(String raw) {
     final url = raw.trim();
     if (url.isEmpty) return null;
     Uri uri;
@@ -131,13 +191,17 @@ class Utils {
     final parts = payload.split('|');
     if (parts.length != 3) return null;
     if (!_digits.hasMatch(parts[0]) || !_hex32.hasMatch(parts[2])) return null;
-    final id = parts[1].toLowerCase();
-    if (_hex32.hasMatch(id) || _digits.hasMatch(id)) return id;
-    return null;
+    if (!(_hex32.hasMatch(parts[1]) || _digits.hasMatch(parts[1]))) return null;
+    return PickupCode(end: parts[0], idOrMd5: parts[1].toLowerCase(), sign: parts[2].toLowerCase());
   }
 
+  /// 从 AOSS 临时取件地址解析稳定的文件唯一 ID（第二段 idOrMd5）。
+  ///
+  /// 第三段是随 end 变化的签名，不能作为缓存键；base64 文件名本身也会随到期时间变化。
+  static String? extractFileId(String raw) => parsePickupCode(raw)?.fileId;
+
   /// 计算图片的本地存储键：优先用 AOSS 唯一 ID，兼容永久 /attachment 地址，
-  /// 其余图片退化为完整 URL 的 MD5，同样不依赖临时文件名。
+  /// 其余图片退化为完整 URL 的 MD5，同样不依赖临时文件名与签名。
   static String cacheKey(String url) {
     final id = extractFileId(url);
     if (id != null) return id;
@@ -152,18 +216,60 @@ class Utils {
       throw ArgumentError('非法的图片缓存键: $key');
     }
     final root = await _ensureRoot();
-    return File('${root.path}/images/$key');
+    return File('${root.path}/images/$key.bbs');
+  }
+
+  /// 轻量可逆混淆：叠加自定义文件头与 XOR 掩码，使磁盘文件不是可直接识别的图片。
+  /// 保留原始字节（含 GIF/WebP 动图），APP 读取时还原，不损失动画与画质。
+  @visibleForTesting
+  static Uint8List encodeCacheBytes(Uint8List bytes) {
+    final out = Uint8List(_cacheTag.length + 4 + bytes.length);
+    out.setRange(0, _cacheTag.length, _cacheTag.codeUnits);
+    out[_cacheTag.length] = bytes.length & 0xFF;
+    out[_cacheTag.length + 1] = (bytes.length >> 8) & 0xFF;
+    out[_cacheTag.length + 2] = (bytes.length >> 16) & 0xFF;
+    out[_cacheTag.length + 3] = (bytes.length >> 24) & 0xFF;
+    for (var i = 0; i < bytes.length; i++) {
+      out[_cacheTag.length + 4 + i] = bytes[i] ^ _obfuscationKey[i % _obfuscationKey.length];
+    }
+    return out;
+  }
+
+  @visibleForTesting
+  static Uint8List decodeCacheBytes(Uint8List stored) {
+    final header = _cacheTag.length + 4;
+    if (stored.length < header) return stored;
+    for (var i = 0; i < _cacheTag.length; i++) {
+      if (stored[i] != _cacheTag.codeUnits[i]) return stored; // 兼容旧版未混淆缓存
+    }
+    final length = stored[_cacheTag.length] |
+        (stored[_cacheTag.length + 1] << 8) |
+        (stored[_cacheTag.length + 2] << 16) |
+        (stored[_cacheTag.length + 3] << 24);
+    if (length != stored.length - header) return stored;
+    final out = Uint8List(length);
+    for (var i = 0; i < length; i++) {
+      out[i] = stored[header + i] ^ _obfuscationKey[i % _obfuscationKey.length];
+    }
+    return out;
   }
 
   /// 只查本地，不发起网络请求。
   Future<Uint8List?> readLocal(String url) async {
     final key = cacheKey(url);
     try {
-      final file = await _imageFile(key);
+      final root = await _ensureRoot();
+      File file = File('${root.path}/images/$key.bbs');
+      if (!file.existsSync()) {
+        // 兼容升级前无扩展名的旧缓存。
+        final legacy = File('${root.path}/images/$key');
+        if (legacy.existsSync()) file = legacy;
+      }
       if (!file.existsSync()) return null;
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) return null;
-      return bytes;
+      final decoded = decodeCacheBytes(bytes);
+      return decoded.isEmpty ? null : decoded;
     } catch (_) {
       return null;
     }
@@ -212,7 +318,7 @@ class Utils {
       }
       final file = await _imageFile(key);
       final tmp = File('${file.path}.tmp');
-      await tmp.writeAsBytes(bytes);
+      await tmp.writeAsBytes(encodeCacheBytes(bytes));
       if (file.existsSync()) await file.delete();
       await tmp.rename(file.path);
       if (++_downloadCount % 20 == 0) _trimImages();
@@ -222,7 +328,7 @@ class Utils {
     }
   }
 
-  /// 控制私有图片缓存体积，按最近修改时间淘汰最旧文件。
+  /// 控制图片缓存体积，按最近修改时间淘汰最旧文件。
   Future<void> _trimImages() async {
     try {
       final root = await _ensureRoot();
@@ -230,7 +336,7 @@ class Utils {
       final files = dir
           .listSync()
           .whereType<File>()
-          .where((f) => !f.path.endsWith('.tmp'))
+          .where((f) => !f.path.endsWith('.tmp') && !f.path.endsWith('.nomedia'))
           .toList()
         ..sort((a, b) =>
             a.statSync().modified.compareTo(b.statSync().modified));
@@ -240,6 +346,38 @@ class Utils {
         final size = file.statSync().size;
         file.deleteSync();
         total -= size;
+      }
+    } catch (_) {}
+  }
+
+  /// 图片缓存统计（文件数、占用字节），供“系统说明”展示。
+  Future<({int count, int bytes})> imageCacheStats() async {
+    try {
+      final root = await _ensureRoot();
+      final files = Directory('${root.path}/images')
+          .listSync()
+          .whereType<File>()
+          .where((f) => !f.path.endsWith('.tmp') && !f.path.endsWith('.nomedia'))
+          .toList();
+      return (
+        count: files.length,
+        bytes: files.fold(0, (sum, f) => sum + f.statSync().size),
+      );
+    } catch (_) {
+      return (count: 0, bytes: 0);
+    }
+  }
+
+  /// 清空图片缓存（保留元数据缓存，下次启动仍可秒显社区名与版块）。
+  Future<void> clearImageCache() async {
+    try {
+      final root = await _ensureRoot();
+      final dir = Directory('${root.path}/images');
+      if (!dir.existsSync()) return;
+      for (final entity in dir.listSync()) {
+        if (entity is File && !entity.path.endsWith('.nomedia')) {
+          entity.deleteSync();
+        }
       }
     } catch (_) {}
   }

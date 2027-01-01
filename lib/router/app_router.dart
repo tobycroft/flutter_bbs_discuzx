@@ -13,8 +13,10 @@ import '../ui/screens/moderation_screen.dart';
 import '../ui/screens/notifications_screen.dart';
 import '../ui/screens/post_thread_screen.dart';
 import '../ui/screens/profile_screen.dart';
+import '../ui/screens/proxy_screen.dart';
 import '../ui/screens/register_screen.dart';
 import '../ui/screens/search_screen.dart';
+import '../ui/screens/system_info_screen.dart';
 import '../ui/screens/thread_screen.dart';
 import '../ui/screens/user_space_screen.dart';
 import '../ui/widgets/app_scaffold.dart';
@@ -100,6 +102,14 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
         builder: (_, state) => UserSpaceScreen(
           uid: int.tryParse(state.pathParameters['uid'] ?? '') ?? 0,
         ),
+      ),
+      GoRoute(
+        path: '/proxy',
+        builder: (_, _) => const ProxyScreen(),
+      ),
+      GoRoute(
+        path: '/system-info',
+        builder: (_, _) => const SystemInfoScreen(),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(

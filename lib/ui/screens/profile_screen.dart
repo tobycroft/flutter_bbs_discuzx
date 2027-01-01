@@ -10,7 +10,7 @@ import '../../state/site_controller.dart';
 import '../../state/update_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/display_mode.dart';
-import '../widgets/proxy_settings_card.dart';
+import '../widgets/proxy_settings_tile.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -118,7 +118,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                 ],
               ),
             ),
-            const ProxySettingsCard(),
+            Card(
+              margin: const EdgeInsets.symmetric(horizontal: 14),
+              child: Column(
+                children: [
+                  const ProxySettingsTile(),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('系统说明'),
+                    subtitle: const Text('存储地址、缓存与权限用途'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/system-info'),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       );
@@ -261,7 +276,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                 ),
               ),
             ),
-            const ProxySettingsCard(),
+            Card(
+              margin: const EdgeInsets.symmetric(horizontal: 14),
+              child: Column(
+                children: [
+                  const ProxySettingsTile(),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.info_outline),
+                    title: const Text('系统说明'),
+                    subtitle: const Text('存储地址、缓存与权限用途'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => context.push('/system-info'),
+                  ),
+                ],
+              ),
+            ),
             TabBar(
               controller: _tabs,
               labelStyle: const TextStyle(fontSize: 12),

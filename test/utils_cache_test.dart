@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:bbs_discuzx/core/app_permissions.dart';
 import 'package:bbs_discuzx/core/proxy_manager.dart';
 import 'package:bbs_discuzx/core/utils.dart';
 import 'package:bbs_discuzx/data/models.dart';
@@ -58,11 +60,59 @@ void main() {
       );
     });
 
+    test('parsePickupCode 区分到期时间、稳定文件标识与签名三段', () {
+      const end = '1799047176';
+      const id = '1006465320';
+      const sign = 'f5562f57044908ec0867d94d0dd2ed78';
+      final url =
+          'https://attach.tuuz.cc/file/${_code(end, id, sign)}.jpg';
+      final parsed = Utils.parsePickupCode(url);
+      expect(parsed, isNotNull);
+      expect(parsed!.end, end);
+      expect(parsed.idOrMd5, id);
+      expect(parsed.sign, sign);
+      expect(parsed.fileId, id);
+      expect(parsed.sign, isNot(parsed.fileId));
+    });
+
+    test('签名随到期时间变化，缓存键仍取稳定的第二段', () {
+      const id = '1006465320';
+      final a = 'https://attach.tuuz.cc/file/${_code('1799047176', id, 'f5562f57044908ec0867d94d0dd2ed78')}.jpg';
+      final b = 'https://attach.tuuz.cc/file/${_code('1799133576', id, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')}.jpg';
+      expect(Utils.parsePickupCode(a)!.sign, isNot(Utils.parsePickupCode(b)!.sign));
+      expect(Utils.cacheKey(a), Utils.cacheKey(b));
+    });
+
     test('非 AOSS 图片退化为 URL 的 MD5，非法取件码返回 null', () {
       expect(Utils.extractFileId('https://example.com/a.jpg'), isNull);
       expect(Utils.extractFileId('https://image.tuuz.cc/file/not-base64!.jpg'), isNull);
       expect(Utils.cacheKey('https://example.com/a.jpg'), isNot('a.jpg'));
       expect(Utils.cacheKey('https://example.com/a.jpg'), hasLength(32));
+    });
+  });
+
+  group('图片缓存轻量混淆与权限说明', () {
+    test('缓存字节混淆后不再是图片头，读取时可逆还原', () {
+      final original = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      final stored = Utils.encodeCacheBytes(original);
+      expect(stored[0], isNot(0xFF));
+      expect(utf8.decode(stored.sublist(0, 5)), 'BBSC1');
+      expect(Utils.decodeCacheBytes(stored), original);
+      // 兼容升级前未混淆的旧缓存文件。
+      expect(Utils.decodeCacheBytes(original), original);
+    });
+
+    test('权限说明覆盖摄像头、相册、麦克风与存储且均声明按需使用', () {
+      expect(AppPermissions.items.map((e) => e.title), [
+        '摄像头',
+        '相册（图片/视频）',
+        '麦克风',
+        '存储（文件与缓存）',
+      ]);
+      for (final item in AppPermissions.items) {
+        expect(item.android, contains('android.permission.'));
+        expect(item.purpose, isNotEmpty);
+      }
     });
   });
 

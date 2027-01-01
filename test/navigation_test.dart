@@ -13,6 +13,8 @@ import 'package:bbs_discuzx/data/models.dart';
 import 'package:bbs_discuzx/data/repositories.dart';
 import 'package:bbs_discuzx/router/app_router.dart';
 import 'package:bbs_discuzx/state/auth_controller.dart';
+import 'package:bbs_discuzx/ui/screens/proxy_screen.dart';
+import 'package:bbs_discuzx/ui/screens/system_info_screen.dart';
 import 'package:bbs_discuzx/ui/widgets/common.dart';
 
 class _GuestAuth extends AuthNotifier {
@@ -259,7 +261,7 @@ void main() {
     expect(find.text('新贴'), findsOneWidget);
   });
 
-  testWidgets('游客可以直接进入我的页并配置 HTTP/SOCKS5 代理', (tester) async {
+  testWidgets('游客可以直接进入我的页并进入代理二级页配置 HTTP/SOCKS5', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
@@ -269,6 +271,13 @@ void main() {
     expect(find.text('登录'), findsOneWidget);
     expect(find.text('登录社区'), findsNothing);
     expect(find.text('网络代理'), findsOneWidget);
+    expect(find.text('系统说明'), findsOneWidget);
+    expect(find.text('HTTP'), findsNothing);
+
+    // 点击紧凑入口进入代理二级页面。
+    await tester.tap(find.text('网络代理'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProxyScreen), findsOneWidget);
     expect(find.text('HTTP'), findsOneWidget);
     expect(find.text('SOCKS5'), findsOneWidget);
 
@@ -276,6 +285,22 @@ void main() {
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(find.textContaining('请填写有效的代理'), findsOneWidget);
+  });
+
+  testWidgets('我的页可查看系统说明中的存储与权限用途', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('系统说明'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SystemInfoScreen), findsOneWidget);
+    expect(find.text('存储与缓存'), findsOneWidget);
+    expect(find.text('权限说明'), findsOneWidget);
+    expect(find.text('摄像头'), findsOneWidget);
+    expect(find.text('相册（图片/视频）'), findsOneWidget);
+    expect(find.text('麦克风'), findsOneWidget);
+    expect(find.textContaining('存储（文件与缓存）'), findsOneWidget);
   });
 
   test('safeRedirect 过滤站外与登录回环', () {
