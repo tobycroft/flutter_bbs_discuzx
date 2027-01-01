@@ -37,18 +37,29 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
     super.initState();
     _repo = ref.read(repositoryProvider);
     _forum = AppRepository.cachedForum(widget.fid);
-    final cachedPage = AppRepository.cachedForumThreads(widget.fid);
-    if (cachedPage != null) {
-      _threads = cachedPage.list;
-      _hasMore = cachedPage.hasMore;
-      if (cachedPage.list.isNotEmpty) {
-        final last = cachedPage.list.last;
-        _beforeTid = last.tid;
-        _cursor = '${last.lastpost ?? last.dateline}';
-      }
-    }
+    _seedCachedPage();
     _loading = _threads.isEmpty;
     _load(refresh: true);
+  }
+
+  /// 按当前排序/分类/精华组合读取缓存，切换筛选条件时也能先显示历史结果。
+  void _seedCachedPage() {
+    final cachedPage = AppRepository.cachedForumThreads(
+      widget.fid,
+      order: _order,
+      typeid: _typeid,
+      digest: _digest,
+    );
+    _threads = cachedPage?.list ?? const [];
+    _hasMore = cachedPage?.hasMore ?? false;
+    if (cachedPage != null && cachedPage.list.isNotEmpty) {
+      final last = cachedPage.list.last;
+      _beforeTid = last.tid;
+      _cursor = '${last.lastpost ?? last.dateline}';
+    } else {
+      _beforeTid = 0;
+      _cursor = '';
+    }
   }
 
   Future<void> _load({bool refresh = false}) async {
@@ -136,7 +147,10 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
           PopupMenuButton<String>(
             initialValue: _order,
             onSelected: (v) {
-              setState(() => _order = v);
+              setState(() {
+                _order = v;
+                _seedCachedPage();
+              });
               _load(refresh: true);
             },
             itemBuilder: (_) => const [
@@ -194,6 +208,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
                                           setState(() {
                                             _typeid = 0;
                                             _digest = 0;
+                                            _seedCachedPage();
                                           });
                                           _load(refresh: true);
                                         },
@@ -205,6 +220,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
                                               setState(() {
                                                 _typeid = t.id;
                                                 _digest = 0;
+                                                _seedCachedPage();
                                               });
                                               _load(refresh: true);
                                             },
@@ -216,6 +232,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
                                           setState(() {
                                             _typeid = 0;
                                             _digest = _digest == 1 ? 0 : 1;
+                                            _seedCachedPage();
                                           });
                                           _load(refresh: true);
                                         },

@@ -95,14 +95,21 @@ class ApiClient {
   String token = '';
   final VoidCallback? onAuthExpired;
 
+  /// 当前登录 uid，供仓库层按账号隔离本地缓存（游客为空）。
+  /// 每个 ApiClient 实例由 AuthNotifier 同步维护此静态值，使静态缓存读取器
+  /// 无需持有 Provider 引用也能定位到当前账号的缓存键。
+  static String currentUid = '';
+
   void setCredentials({required String uid, required String token}) {
     this.uid = uid;
     this.token = token;
+    currentUid = uid;
   }
 
   void clearCredentials() {
     uid = '';
     token = '';
+    currentUid = '';
   }
 
   Future<dynamic> _run(Future<Response<dynamic>> Function() request) async {

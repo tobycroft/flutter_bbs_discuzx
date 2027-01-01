@@ -20,6 +20,10 @@ class _SystemInfoScreenState extends State<SystemInfoScreen> {
   PackageInfo? _info;
   int _cacheCount = 0;
   int _cacheBytes = 0;
+  int _imageCount = 0;
+  int _imageBytes = 0;
+  int _metaCount = 0;
+  int _metaBytes = 0;
   bool _hasManageStorage = false;
   bool _busy = false;
 
@@ -34,30 +38,28 @@ class _SystemInfoScreenState extends State<SystemInfoScreen> {
     try {
       info = await PackageInfo.fromPlatform();
     } catch (_) {}
-    final stats = await Utils.instance.imageCacheStats();
+    final stats = await Utils.instance.cacheStats();
     final manage = await AppPermissions.hasManageExternalStorage();
     if (!mounted) return;
     setState(() {
       _info = info;
       _cacheCount = stats.count;
       _cacheBytes = stats.bytes;
+      _imageCount = stats.imageCount;
+      _imageBytes = stats.imageBytes;
+      _metaCount = stats.metaCount;
+      _metaBytes = stats.metaBytes;
       _hasManageStorage = manage;
     });
   }
 
-  static String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-
   Future<void> _clearCache() async {
     setState(() => _busy = true);
-    await Utils.instance.clearImageCache();
+    await Utils.instance.clearAllCache();
     await _load();
     if (mounted) {
       setState(() => _busy = false);
-      showToast(context, '图片缓存已清理');
+      showToast(context, '本地缓存已清理');
     }
   }
 
@@ -87,14 +89,18 @@ class _SystemInfoScreenState extends State<SystemInfoScreen> {
             icon: Icons.folder_open_outlined,
             children: [
               _row('缓存目录', Utils.instance.cacheRootPath),
-              _row('图片缓存', '$_cacheCount 个文件 · ${_formatBytes(_cacheBytes)}'),
+              _row('图片缓存', '$_imageCount 个文件 · ${Utils.formatBytes(_imageBytes)}'),
+              _row('帖子与列表缓存', '$_metaCount 个文件 · ${Utils.formatBytes(_metaBytes)}'),
+              _row('合计', '$_cacheCount 个文件 · ${Utils.formatBytes(_cacheBytes)}'),
               const SizedBox(height: 8),
               Text(
+                '浏览过的帖子（主贴、楼层、附件、用户卡片）与首页/版块列表会保存在本地，'
+                '再次打开时先显示离线缓存，随后在后台静默更新；断网时也可继续回看。'
                 '论坛图片按 AOSS 取件码中的稳定文件标识命名，保存为无图片扩展名的 .bbs 混淆文件，'
                 '并在缓存目录放置 .nomedia；文件已做轻量可逆处理，不是可直接打开的图片，'
                 '纯属应用缓存，不会被系统相册/媒体库扫描或展示。'
-                '站点名称、版块树等元数据保存在同目录的 meta/ 下，用于首帧秒显。'
-                '单个目录上限 400 MB，超出后自动淘汰最旧文件。',
+                '元数据保存在同目录的 meta/ 下，图片上限 400 MB、元数据上限 60 MB，'
+                '超出后自动淘汰最旧文件；也可在「我的 → 清空缓存」一键清理。',
                 style: TextStyle(fontSize: 12, height: 1.5,
                     color: scheme.onSurfaceVariant),
               ),
@@ -118,7 +124,7 @@ class _SystemInfoScreenState extends State<SystemInfoScreen> {
               OutlinedButton.icon(
                 onPressed: _busy ? null : _clearCache,
                 icon: const Icon(Icons.delete_outline),
-                label: Text(_busy ? '清理中…' : '清理图片缓存'),
+                label: Text(_busy ? '清理中…' : '清空全部缓存'),
               ),
             ],
           ),

@@ -176,6 +176,8 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   Future<void> _clearLocal() async {
+    // 退出/登录失效时先按当前 uid 清理私有离线缓存，再切回游客态。
+    await AppRepository.clearCurrentUserCache();
     _api.clearCredentials();
     await _storage.delete(key: _uidKey);
     await _storage.delete(key: _tokenKey);

@@ -16,20 +16,24 @@ class NotificationsScreen extends ConsumerStatefulWidget {
 
 class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
   late final AppRepository _repo;
-  List<NotificationItem> _items = [];
+  List<NotificationItem> _items = const [];
   bool _loading = true;
+  bool _updating = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
     _repo = ref.read(repositoryProvider);
+    _items = AppRepository.cachedNotifications();
+    _loading = _items.isEmpty;
     _load();
   }
 
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      _updating = true;
+      _loading = _items.isEmpty;
       _error = null;
     });
     try {
@@ -38,13 +42,15 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
       setState(() {
         _items = items;
         _loading = false;
+        _updating = false;
       });
       ref.read(siteProvider.notifier).refreshUnread();
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        if (_items.isEmpty) _error = '$e';
         _loading = false;
+        _updating = false;
       });
     }
   }
@@ -73,60 +79,67 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
           ? const LoadingView()
           : _error != null
               ? ErrorView(message: _error!, onRetry: _load)
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: _items.isEmpty
-                      ? const EmptyState(icon: Icons.notifications_none_rounded, message: '暂无通知')
-                      : ListView.separated(
-                          itemCount: _items.length,
-                          separatorBuilder: (_, _) => const Divider(height: 1),
-                          itemBuilder: (_, i) {
-                            final item = _items[i];
-                            return ListTile(
-                              leading: Avatar(
-                                  url: item.actorAvatar,
-                                  name: item.actorName,
-                                  radius: 18),
-                              title: Text(
-                                '${item.actorName.isNotEmpty ? "${item.actorName} " : ''}${item.content}',
-                                style: TextStyle(
-                                  fontWeight: item.isRead ? FontWeight.w400 : FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(formatTime(item.dateline),
-                                  style: TextStyle(
-                                      fontSize: 11, color: scheme.onSurfaceVariant)),
-                              trailing: item.isRead
-                                  ? null
-                                  : Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: scheme.primary,
-                                        shape: BoxShape.circle,
+              : Column(
+                  children: [
+                    if (_updating) const DataUpdatingBanner(),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _load,
+                        child: _items.isEmpty
+                            ? const EmptyState(icon: Icons.notifications_none_rounded, message: '暂无通知')
+                            : ListView.separated(
+                                itemCount: _items.length,
+                                separatorBuilder: (_, _) => const Divider(height: 1),
+                                itemBuilder: (_, i) {
+                                  final item = _items[i];
+                                  return ListTile(
+                                    leading: Avatar(
+                                        url: item.actorAvatar,
+                                        name: item.actorName,
+                                        radius: 18),
+                                    title: Text(
+                                      '${item.actorName.isNotEmpty ? "${item.actorName} " : ''}${item.content}',
+                                      style: TextStyle(
+                                        fontWeight: item.isRead ? FontWeight.w400 : FontWeight.w700,
                                       ),
                                     ),
-                              onTap: () async {
-                                if (!item.isRead) {
-                                  try {
-                                    await _repo.notifyRead(item.id);
-                                    setState(() => _items[i] = NotificationItem(
-                                          id: item.id,
-                                          type: item.type,
-                                          actorUid: item.actorUid,
-                                          actorName: item.actorName,
-                                          actorAvatar: item.actorAvatar,
-                                          content: item.content,
-                                          isRead: true,
-                                          dateline: item.dateline,
-                                        ));
-                                    ref.read(siteProvider.notifier).refreshUnread();
-                                  } catch (_) {}
-                                }
-                              },
-                            );
-                          },
-                        ),
+                                    subtitle: Text(formatTime(item.dateline),
+                                        style: TextStyle(
+                                            fontSize: 11, color: scheme.onSurfaceVariant)),
+                                    trailing: item.isRead
+                                        ? null
+                                        : Container(
+                                            width: 8,
+                                            height: 8,
+                                            decoration: BoxDecoration(
+                                              color: scheme.primary,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                    onTap: () async {
+                                      if (!item.isRead) {
+                                        try {
+                                          await _repo.notifyRead(item.id);
+                                          setState(() => _items[i] = NotificationItem(
+                                                id: item.id,
+                                                type: item.type,
+                                                actorUid: item.actorUid,
+                                                actorName: item.actorName,
+                                                actorAvatar: item.actorAvatar,
+                                                content: item.content,
+                                                isRead: true,
+                                                dateline: item.dateline,
+                                              ));
+                                          ref.read(siteProvider.notifier).refreshUnread();
+                                        } catch (_) {}
+                                      }
+                                    },
+                                  );
+                                },
+                              ),
+                      ),
+                    ),
+                  ],
                 ),
     );
   }

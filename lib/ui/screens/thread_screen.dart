@@ -27,6 +27,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
   int _page = 1;
   bool _authorOnly = false;
   bool _loading = true;
+  bool _updating = false;
   String? _error;
   final _replyController = TextEditingController();
   bool _sending = false;
@@ -38,6 +39,16 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     super.initState();
     _repo = ref.read(repositoryProvider);
     _authorOnly = widget.authorOnly;
+    // 首帧直接展示上次浏览时缓存的主贴与各楼层，随后后台静默拉取最新数据。
+    _detail = AppRepository.cachedThreadDetail(
+      widget.tid,
+      page: _page,
+      authorOnly: _authorOnly,
+    );
+    _permission = AppRepository.cachedThreadPermission(widget.tid);
+    _liked = AppRepository.cachedLikeStatus(widget.tid);
+    _cards = AppRepository.cachedUserCards(_uidsOf(_detail));
+    _loading = _detail == null;
     _load();
   }
 
@@ -47,9 +58,35 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     super.dispose();
   }
 
+  List<int> _uidsOf(ThreadDetail? detail) {
+    if (detail == null) return const [];
+    return detail.posts.map((p) => p.authorUid).toList()
+      ..add(detail.info.authorUid);
+  }
+
+  /// 切换到另一页 / 只看楼主时先同步读该组合的缓存，避免闪出整页加载态。
+  void _showCachedPage() {
+    _detail = AppRepository.cachedThreadDetail(
+      widget.tid,
+      page: _page,
+      authorOnly: _authorOnly,
+    );
+    _cards = AppRepository.cachedUserCards(_uidsOf(_detail));
+    _loading = _detail == null;
+  }
+
+  Future<T> _silent<T>(Future<T> Function() run, T fallback) async {
+    try {
+      return await run();
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      _updating = true;
+      _loading = _detail == null;
       _error = null;
     });
     try {
@@ -58,40 +95,38 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
         page: _page,
         authorOnly: _authorOnly,
       );
-      Map<String, dynamic> permission = {};
-      try {
-        permission = await _repo.threadPermission(widget.tid);
-      } catch (_) {}
-      final uids = detail.posts.map((p) => p.authorUid).toList()
-        ..add(detail.info.authorUid);
-      Map<int, UserCard> cards = {};
-      try {
-        cards = await _repo.userCards(uids);
-      } catch (_) {}
       if (!mounted) return;
-      final auth = ref.read(authProvider);
-      bool liked = false;
-      if (auth.isLogin) {
-        try {
-          final ls = await _repo.get(
-            '/interact/like/status',
-            queryParameters: {'like_type': 1, 'item_id': widget.tid},
-          );
-          liked = asBool(asMap(ls)['liked']);
-        } catch (_) {}
-      }
+      // 主贴与楼层先替换，卡片/权限/点赞随后补齐；断网时仓库自动回退本地缓存。
       setState(() {
         _detail = detail;
-        _permission = permission;
-        _cards = cards;
-        _liked = liked;
         _loading = false;
+        // 主贴与楼层已更新，权限/用户卡片/点赞状态继续静默补齐，不再占用更新提示条。
+        _updating = false;
+      });
+      final uids = detail.posts.map((p) => p.authorUid).toList()
+        ..add(detail.info.authorUid);
+      final results = await Future.wait<dynamic>([
+        _silent(() => _repo.threadPermission(widget.tid), <String, dynamic>{}),
+        _silent(() => _repo.userCards(uids), <int, UserCard>{}),
+        _silent<bool>(() async {
+          if (!ref.read(authProvider).isLogin) return false;
+          return await _repo.likeStatus(widget.tid);
+        }, false),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _permission = results[0] as Map<String, dynamic>;
+        _cards = results[1] as Map<int, UserCard>;
+        _liked = results[2];
+        _updating = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        // 已有离线缓存时不显示整页错误，保留上次内容继续浏览。
+        if (_detail == null) _error = '$e';
         _loading = false;
+        _updating = false;
       });
     }
   }
@@ -266,8 +301,11 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
                 ? Icons.person_pin_rounded
                 : Icons.person_pin_circle_outlined),
             onPressed: () {
-              setState(() => _authorOnly = !_authorOnly);
-              _page = 1;
+              setState(() {
+                _authorOnly = !_authorOnly;
+                _page = 1;
+                _showCachedPage();
+              });
               _load();
             },
           ),
@@ -283,31 +321,38 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           ? const LoadingView()
           : _error != null
               ? ErrorView(message: _error!, onRetry: _load)
-              : RefreshIndicator(
-                  onRefresh: _load,
-                  child: ListView(
-                    children: [
-                      _threadHeader(detail!, context),
-                      const Divider(height: 1),
-                      if (detail.onlyAuthor && !detail.onlyAuthorVisible)
-                        Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context).colorScheme.tertiaryContainer,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Text('此帖仅作者可见，仅显示你自己的楼层'),
-                          ),
+              : Column(
+                  children: [
+                    if (_updating) const DataUpdatingBanner(),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _load,
+                        child: ListView(
+                          children: [
+                            _threadHeader(detail!, context),
+                            const Divider(height: 1),
+                            if (detail.onlyAuthor && !detail.onlyAuthorVisible)
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context).colorScheme.tertiaryContainer,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Text('此帖仅作者可见，仅显示你自己的楼层'),
+                                ),
+                              ),
+                            ...detail.posts.map((p) => _postCard(p, context)),
+                            if (detail.attachments.isNotEmpty)
+                              _attachmentsCard(detail.attachments, context),
+                            _pagination(detail, context),
+                            const SizedBox(height: 20),
+                          ],
                         ),
-                      ...detail.posts.map((p) => _postCard(p, context)),
-                      if (detail.attachments.isNotEmpty)
-                        _attachmentsCard(detail.attachments, context),
-                      _pagination(detail, context),
-                      const SizedBox(height: 20),
-                    ],
-                  ),
+                      ),
+                    ),
+                  ],
                 ),
       bottomNavigationBar: canReply
           ? SafeArea(
@@ -525,7 +570,10 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           OutlinedButton.icon(
             onPressed: _page > 1
                 ? () {
-                    setState(() => _page--);
+                    setState(() {
+                      _page--;
+                      _showCachedPage();
+                    });
                     _load();
                   }
                 : null,
@@ -537,7 +585,10 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           OutlinedButton.icon(
             onPressed: _page < detail.pageCount
                 ? () {
-                    setState(() => _page++);
+                    setState(() {
+                      _page++;
+                      _showCachedPage();
+                    });
                     _load();
                   }
                 : null,

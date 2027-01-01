@@ -39,19 +39,41 @@ class Utils {
   static final RegExp _hex32 = RegExp(r'^[0-9a-fA-F]{32}$');
   static final RegExp _digits = RegExp(r'^[0-9]{1,20}$');
   static final RegExp _safeKey = RegExp(r'^[0-9a-fA-F]{1,32}$');
+  static final RegExp _safeMetaKey = RegExp(r'^[A-Za-z0-9_-]{1,120}$');
   static const int _maxImageBytes = 400 * 1024 * 1024;
+  static const int _maxMetaBytes = 60 * 1024 * 1024;
   static const String _cacheTag = 'BBSC1';
   static const List<int> _obfuscationKey = [0x5A, 0xA7, 0x3C, 0xE1, 0x19, 0x8D, 0x62, 0xF4];
+
+  /// 启动阶段只预加载首屏高频元数据；帖子详情等按访问量增长的缓存改为按需同步读盘，
+  /// 避免缓存多了之后冷启动要解析所有 JSON。
+  static const Set<String> _preloadKeys = {
+    'site_info',
+    'forum_tree',
+    'banners',
+    'dashboard_threads',
+    'dashboard_replies',
+    'dashboard_hot',
+    'theme_mode',
+    'content_font_size',
+  };
 
   Directory? _root;
   final Map<String, dynamic> _meta = {};
   final Map<String, Future<Uint8List>> _inflight = {};
   int _downloadCount = 0;
+  int _metaWriteCount = 0;
 
   /// 当前实际使用的缓存根目录路径，供“系统说明”页面展示。
   String get cacheRootPath => _root?.path ?? '(尚未初始化)';
 
-  /// 启动时预加载私有缓存目录与元数据，保证首帧即可显示社区名称与版块。
+  static String formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  /// 启动时预加载私有缓存目录与首屏元数据，保证首帧即可显示社区名称与版块。
   /// [rootOverride] 供测试指定临时缓存根目录，避免依赖平台插件。
   Future<void> init({Directory? rootOverride}) async {
     if (rootOverride != null) {
@@ -63,12 +85,14 @@ class Utils {
     if (!metaDir.existsSync()) metaDir.createSync(recursive: true);
     for (final entity in metaDir.listSync()) {
       if (entity is File && entity.path.endsWith('.json')) {
+        final key = entity.path.split(Platform.pathSeparator).last
+            .replaceFirst('.json', '');
+        if (!_shouldPreload(key)) continue;
         try {
           final decoded = jsonDecode(await entity.readAsString());
           // 元数据既可能是对象（站点信息、分页），也可能是数组（版块树、看板列表）。
           if (decoded is Map<String, dynamic> || decoded is List<dynamic>) {
-            _meta[entity.path.split(Platform.pathSeparator).last
-                .replaceFirst('.json', '')] = decoded;
+            _meta[key] = decoded;
           }
         } catch (_) {
           // 忽略损坏的单个缓存文件。
@@ -76,6 +100,16 @@ class Utils {
       }
     }
   }
+
+  static bool _shouldPreload(String key) =>
+      _preloadKeys.contains(key) ||
+      key.startsWith('latest_threads_') ||
+      key.startsWith('forum_threads_');
+
+  static String _metaFileName(String key) =>
+      _safeMetaKey.hasMatch(key)
+          ? '$key.json'
+          : '${md5.convert(utf8.encode(key))}.json';
 
   /// 缓存根目录：优先公共 Download/discuz/.cache，
   /// Android 11+ 未获得“所有文件访问权限”时回退到 APP 外部私有目录。
@@ -143,9 +177,28 @@ class Utils {
   /// 清空内存中的元数据缓存（测试隔离用）。
   void clearMeta() => _meta.clear();
 
-  /// 同步读取启动阶段已预加载的元数据（无磁盘 IO）。
+  /// 未在内存中的元数据按需同步读盘一次，保证帖子详情等缓存也能首帧秒显，
+  /// 同时无需在启动时解析全部缓存文件。未初始化缓存根目录时直接返回 null。
+  dynamic _readMetaFileSync(String key) {
+    final root = _root;
+    if (root == null) return null;
+    final file = File('${root.path}/meta/${_metaFileName(key)}');
+    if (!file.existsSync()) return null;
+    try {
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is Map<String, dynamic> || decoded is List<dynamic>) {
+        _meta[key] = decoded;
+        return decoded;
+      }
+    } catch (_) {
+      // 忽略损坏的单个缓存文件。
+    }
+    return null;
+  }
+
+  /// 同步读取缓存元数据（内存命中或单次同步读盘）。
   T? readMeta<T>(String key, T Function(dynamic raw) decoder) {
-    final raw = _meta[key];
+    final raw = _meta[key] ?? _readMetaFileSync(key);
     if (raw == null) return null;
     try {
       return decoder(raw);
@@ -158,14 +211,88 @@ class Utils {
     _meta[key] = data;
     try {
       final root = await _ensureRoot();
-      final file = File('${root.path}/meta/$key.json');
-      final tmp = File('${file.path}.tmp');
+      final file = File('${root.path}/meta/${_metaFileName(key)}');
+      final tmp = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
       await tmp.writeAsString(jsonEncode(data));
-      if (file.existsSync()) await file.delete();
-      await tmp.rename(file.path);
+      try {
+        if (file.existsSync()) await file.delete();
+        await tmp.rename(file.path);
+      } catch (_) {
+        if (tmp.existsSync()) await tmp.delete();
+      }
+      if (++_metaWriteCount % 20 == 0) await _trimMeta();
     } catch (_) {
       // 缓存写入失败不影响正常浏览。
     }
+  }
+
+  /// 删除单个元数据缓存。
+  Future<void> removeMeta(String key) async {
+    _meta.remove(key);
+    try {
+      final root = await _ensureRoot();
+      final file = File('${root.path}/meta/${_metaFileName(key)}');
+      if (file.existsSync()) await file.delete();
+    } catch (_) {}
+  }
+
+  /// 按 key 条件删除元数据缓存（用于发帖、回复、删除后的定向失效）。
+  Future<void> removeMetaWhere(bool Function(String key) match) async {
+    final matched = _meta.keys.where(match).toList();
+    for (final key in matched) {
+      _meta.remove(key);
+    }
+    try {
+      final root = await _ensureRoot();
+      final dir = Directory('${root.path}/meta');
+      if (!dir.existsSync()) return;
+      for (final entity in dir.listSync()) {
+        if (entity is File && entity.path.endsWith('.json')) {
+          final key = entity.path
+              .split(Platform.pathSeparator)
+              .last
+              .replaceFirst('.json', '');
+          if (matched.contains(key) || match(key)) {
+            try {
+              entity.deleteSync();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// 控制元数据缓存体积，淘汰最旧的非首屏缓存。
+  Future<void> _trimMeta() async {
+    try {
+      final root = await _ensureRoot();
+      final dir = Directory('${root.path}/meta');
+      if (!dir.existsSync()) return;
+      final files = dir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
+          .toList()
+        ..sort((a, b) =>
+            a.statSync().modified.compareTo(b.statSync().modified));
+      int total = files.fold(0, (sum, f) => sum + f.statSync().size);
+      for (final file in files) {
+        if (total <= _maxMetaBytes) break;
+        final key = file.path
+            .split(Platform.pathSeparator)
+            .last
+            .replaceFirst('.json', '');
+        if (_shouldPreload(key)) continue;
+        final size = file.statSync().size;
+        try {
+          file.deleteSync();
+        } catch (_) {
+          continue;
+        }
+        _meta.remove(key);
+        total -= size;
+      }
+    } catch (_) {}
   }
 
   /// 解析 AOSS 临时取件地址，返回 end / idOrMd5 / sign 三段。
@@ -413,14 +540,14 @@ class Utils {
     } catch (_) {}
   }
 
-  /// 图片缓存统计（文件数、占用字节），供“系统说明”展示。
-  Future<({int count, int bytes})> imageCacheStats() async {
+  ({int count, int bytes}) _statsOf(String subDir, bool Function(String path) keep) {
     try {
-      final root = await _ensureRoot();
-      final files = Directory('${root.path}/images')
+      final root = _root;
+      if (root == null) return (count: 0, bytes: 0);
+      final files = Directory('${root.path}/$subDir')
           .listSync()
           .whereType<File>()
-          .where((f) => !f.path.endsWith('.tmp') && !f.path.endsWith('.nomedia'))
+          .where((f) => !keep(f.path))
           .toList();
       return (
         count: files.length,
@@ -431,6 +558,34 @@ class Utils {
     }
   }
 
+  /// 图片缓存统计（文件数、占用字节）。
+  Future<({int count, int bytes})> imageCacheStats() async {
+    try {
+      await _ensureRoot();
+    } catch (_) {}
+    return _statsOf('images',
+        (p) => p.endsWith('.tmp') || p.endsWith('.nomedia'));
+  }
+
+  /// 全部本地缓存统计（图片 + 帖子/版块等元数据），供「我的」与「系统说明」展示。
+  Future<({int count, int bytes, int imageCount, int imageBytes, int metaCount, int metaBytes})>
+      cacheStats() async {
+    try {
+      await _ensureRoot();
+    } catch (_) {}
+    final images = _statsOf('images',
+        (p) => p.endsWith('.tmp') || p.endsWith('.nomedia'));
+    final meta = _statsOf('meta', (p) => !p.endsWith('.json'));
+    return (
+      count: images.count + meta.count,
+      bytes: images.bytes + meta.bytes,
+      imageCount: images.count,
+      imageBytes: images.bytes,
+      metaCount: meta.count,
+      metaBytes: meta.bytes,
+    );
+  }
+
   /// 清空图片缓存（保留元数据缓存，下次启动仍可秒显社区名与版块）。
   Future<void> clearImageCache() async {
     try {
@@ -439,7 +594,29 @@ class Utils {
       if (!dir.existsSync()) return;
       for (final entity in dir.listSync()) {
         if (entity is File && !entity.path.endsWith('.nomedia')) {
-          entity.deleteSync();
+          try {
+            entity.deleteSync();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// 清空全部本地缓存：帖子主贴/回复、版块列表等元数据以及图片文件。
+  /// 仅删除缓存目录内容，不动登录凭证（安全存储）与主题/字号等设置（SharedPreferences）。
+  Future<void> clearAllCache() async {
+    _meta.clear();
+    try {
+      final root = await _ensureRoot();
+      for (final sub in const ['images', 'meta']) {
+        final dir = Directory('${root.path}/$sub');
+        if (!dir.existsSync()) continue;
+        for (final entity in dir.listSync()) {
+          if (entity is File && !entity.path.endsWith('.nomedia')) {
+            try {
+              entity.deleteSync();
+            } catch (_) {}
+          }
         }
       }
     } catch (_) {}

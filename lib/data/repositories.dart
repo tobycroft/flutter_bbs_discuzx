@@ -1,3 +1,6 @@
+import 'package:crypto/crypto.dart';
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/api_config.dart';
@@ -23,7 +26,8 @@ class AppRepository {
 
   /// 同一 GET 的并发调用共享同一个请求，避免启动预取与页面首刷重复下载。
   Future<dynamic> _getOnce(String path, {Map<String, dynamic>? queryParameters}) {
-    final key = '$path?${queryParameters ?? const <String, dynamic>{}}';
+    // 带上登录态前缀，避免登录切换瞬间的并发请求把游客响应写入账号缓存。
+    final key = '${scopePrefix()}|$path?${queryParameters ?? const <String, dynamic>{}}';
     final running = _inflight[key];
     if (running != null) return running;
     final future = _api.get(path, queryParameters: queryParameters);
@@ -33,6 +37,93 @@ class AppRepository {
     });
     _inflight[key] = tracked;
     return tracked;
+  }
+
+  // ---------------- 本地缓存键与通用读取 ----------------
+
+  /// 登录态隔离前缀：不同账号（含游客）的私有数据互不串用。
+  static String? userScopePrefix() => ApiClient.currentUid.isEmpty
+      ? null
+      : 'u${ApiClient.currentUid}_';
+
+  static String scopePrefix() => userScopePrefix() ?? 'g_';
+
+  static String _hash(String raw) => md5.convert(utf8.encode(raw)).toString();
+
+  static String threadDetailKey(
+    int tid, {
+    int page = 1,
+    int limit = 20,
+    bool authorOnly = false,
+  }) =>
+      '${scopePrefix()}td_${tid}_${page}_${limit}_${authorOnly ? 1 : 0}';
+
+  static String threadPermissionKey(int tid) => '${scopePrefix()}tp_$tid';
+
+  static String likeStatusKey(int tid) => '${scopePrefix()}ls_$tid';
+
+  static String userCardsKey(List<int> uids) {
+    final ids = uids.where((u) => u > 0).toSet().join(',');
+    return '${scopePrefix()}uc_${_hash(ids)}';
+  }
+
+  static String userInfoKey(int uid) => '${scopePrefix()}ui_$uid';
+
+  static String userThreadsKey(int uid, {int beforeTid = 0, int limit = 20}) =>
+      '${scopePrefix()}ut_${uid}_${beforeTid}_$limit';
+
+  static String myListKey(String kind) => '${scopePrefix()}my_$kind';
+
+  static String notificationsKey() => '${scopePrefix()}nt';
+
+  static String latestThreadsKey({
+    String beforeDateline = '',
+    int beforeTid = 0,
+    int limit = 20,
+  }) =>
+      beforeDateline.isEmpty && beforeTid == 0
+          ? 'latest_threads_$limit'
+          : 'latest_more_${limit}_${_hash('$beforeDateline|$beforeTid')}';
+
+  static String forumThreadsKey(
+    int fid, {
+    String order = 'lastpost',
+    String cursor = '',
+    int beforeTid = 0,
+    int typeid = 0,
+    int digest = 0,
+  }) =>
+      cursor.isEmpty && beforeTid == 0
+          ? 'forum_threads_${fid}_${order}_${typeid}_$digest'
+          : 'forum_more_${fid}_${order}_${typeid}_${digest}_${_hash('$cursor|$beforeTid')}';
+
+  /// 同步读取任意缓存值，供页面首帧直接展示。
+  static T? cached<T>(String key, T Function(dynamic raw) decoder) =>
+      Utils.instance.readMeta(key, decoder);
+
+  /// 退出登录时清理该账号的私有缓存，避免下一位登录者看到前一位的离线数据。
+  static Future<void> clearCurrentUserCache() async {
+    final prefix = userScopePrefix();
+    if (prefix == null) return;
+    await Utils.instance.removeMetaWhere((k) => k.startsWith(prefix));
+  }
+
+  /// 通用「联网写缓存 + 失败回退缓存」GET：
+  /// 正常时把接口原始响应落盘；断网/接口失败时若已有本地缓存则直接返回，保证离线可用。
+  Future<dynamic> _cachedGet(
+    String key,
+    String path, {
+    Map<String, dynamic>? queryParameters,
+  }) async {
+    try {
+      final raw = await _getOnce(path, queryParameters: queryParameters);
+      await Utils.instance.writeMeta(key, raw);
+      return raw;
+    } catch (e) {
+      final cachedRaw = Utils.instance.readMeta<dynamic>(key, (v) => v);
+      if (cachedRaw != null) return cachedRaw;
+      rethrow;
+    }
   }
 
   // ---------------- 认证 ----------------
@@ -104,15 +195,24 @@ class AppRepository {
   static List<ThreadRow> cachedDashboardHot() =>
       Utils.instance.readMeta('dashboard_hot', _threadRows) ?? const [];
 
-  /// 版块详情页首屏主题列表缓存（默认排序与筛选）。
+  /// 版块详情页首屏主题列表缓存（含排序、筛选与游标页）。
   static ThreadPage? cachedForumThreads(
     int fid, {
     String order = 'lastpost',
+    String cursor = '',
+    int beforeTid = 0,
     int typeid = 0,
     int digest = 0,
   }) =>
       Utils.instance.readMeta(
-        'forum_threads_${fid}_${order}_${typeid}_$digest',
+        forumThreadsKey(
+          fid,
+          order: order,
+          cursor: cursor,
+          beforeTid: beforeTid,
+          typeid: typeid,
+          digest: digest,
+        ),
         ThreadPage.fromJson,
       );
 
@@ -140,43 +240,33 @@ class AppRepository {
     }
   }
 
-  Future<SiteInfo> site() async {
-    final raw = await _getOnce('/forum/site');
-    await Utils.instance.writeMeta('site_info', raw);
-    return SiteInfo.fromJson(raw);
-  }
+  Future<SiteInfo> site() async =>
+      SiteInfo.fromJson(await _cachedGet('site_info', '/forum/site'));
 
   Future<ForumStats> stats() async => ForumStats.fromJson(await _api.get('/forum/stats'));
 
-  Future<List<ForumGroup>> tree() async {
-    final list = asList(await _getOnce('/forum/tree'));
-    await Utils.instance.writeMeta('forum_tree', list);
-    return forumGroupsFromJson(list);
-  }
+  Future<List<ForumGroup>> tree() async =>
+      forumGroupsFromJson(asList(await _cachedGet('forum_tree', '/forum/tree')));
 
-  Future<List<ThreadRow>> dashboardThreads() async {
-    final list = asList(await _getOnce('/forum/dashboard/threads'));
-    await Utils.instance.writeMeta('dashboard_threads', list);
-    return list.map(ThreadRow.fromJson).toList();
-  }
+  Future<List<ThreadRow>> dashboardThreads() async => asList(
+          await _cachedGet('dashboard_threads', '/forum/dashboard/threads'))
+      .map(ThreadRow.fromJson)
+      .toList();
 
-  Future<List<ThreadRow>> dashboardReplies() async {
-    final list = asList(await _getOnce('/forum/dashboard/replies'));
-    await Utils.instance.writeMeta('dashboard_replies', list);
-    return list.map(ThreadRow.fromJson).toList();
-  }
+  Future<List<ThreadRow>> dashboardReplies() async => asList(
+          await _cachedGet('dashboard_replies', '/forum/dashboard/replies'))
+      .map(ThreadRow.fromJson)
+      .toList();
 
-  Future<List<ThreadRow>> dashboardHot() async {
-    final list = asList(await _getOnce('/forum/dashboard/hot'));
-    await Utils.instance.writeMeta('dashboard_hot', list);
-    return list.map(ThreadRow.fromJson).toList();
-  }
+  Future<List<ThreadRow>> dashboardHot() async =>
+      asList(await _cachedGet('dashboard_hot', '/forum/dashboard/hot'))
+          .map(ThreadRow.fromJson)
+          .toList();
 
-  Future<List<BannerItem>> dashboardImages() async {
-    final list = asList(await _getOnce('/forum/dashboard/images'));
-    await Utils.instance.writeMeta('banners', list);
-    return list.map(BannerItem.fromJson).toList();
-  }
+  Future<List<BannerItem>> dashboardImages() async =>
+      asList(await _cachedGet('banners', '/forum/dashboard/images'))
+          .map(BannerItem.fromJson)
+          .toList();
 
   /// 全站新贴游标分页，供首页无限滚动加载。
   Future<ThreadPage> latestThreads({
@@ -184,15 +274,19 @@ class AppRepository {
     int beforeTid = 0,
     int limit = 20,
   }) async {
-    final raw = asMap(await _getOnce('/forum/latest-threads',
-        queryParameters: {
-          if (beforeDateline.isNotEmpty) 'before_dateline': beforeDateline,
-          if (beforeTid > 0) 'before_tid': beforeTid,
-          'limit': limit,
-        }));
-    if (beforeDateline.isEmpty && beforeTid == 0) {
-      await Utils.instance.writeMeta('latest_threads_$limit', raw);
-    }
+    final raw = asMap(await _cachedGet(
+      latestThreadsKey(
+        beforeDateline: beforeDateline,
+        beforeTid: beforeTid,
+        limit: limit,
+      ),
+      '/forum/latest-threads',
+      queryParameters: {
+        if (beforeDateline.isNotEmpty) 'before_dateline': beforeDateline,
+        if (beforeTid > 0) 'before_tid': beforeTid,
+        'limit': limit,
+      },
+    ));
     return ThreadPage.fromJson(raw);
   }
 
@@ -201,11 +295,8 @@ class AppRepository {
     return raw.map((key, value) => MapEntry(asInt(key), asMap(value)));
   }
 
-  Future<Forum> forumDetail(int fid) async {
-    final raw = await _api.get('/forum/$fid');
-    await Utils.instance.writeMeta('forum_$fid', raw);
-    return Forum.fromJson(raw);
-  }
+  Future<Forum> forumDetail(int fid) async =>
+      Forum.fromJson(await _cachedGet('forum_$fid', '/forum/$fid'));
 
   Future<ThreadPage> forumThreads(
     int fid, {
@@ -230,20 +321,69 @@ class AppRepository {
       };
       query[orderKey] = cursor;
     }
-    final raw = asMap(await _getOnce('/forum/$fid/threads', queryParameters: query));
-    if (cursor.isEmpty && beforeTid == 0) {
-      await Utils.instance.writeMeta(
-        'forum_threads_${fid}_${order}_${typeid}_$digest',
-        raw,
-      );
-    }
+    final raw = asMap(await _cachedGet(
+      forumThreadsKey(
+        fid,
+        order: order,
+        cursor: cursor,
+        beforeTid: beforeTid,
+        typeid: typeid,
+        digest: digest,
+      ),
+      '/forum/$fid/threads',
+      queryParameters: query,
+    ));
     return ThreadPage.fromJson(raw);
   }
 
-  Future<void> markForumRead(int fid) async => await _api.post('/forum/$fid/read');
-  Future<void> markAllRead() async => await _api.post('/forum/read-all');
+  Future<void> markForumRead(int fid) async {
+    await _api.post('/forum/$fid/read');
+    await _invalidateForumLists();
+  }
+
+  Future<void> markAllRead() async {
+    await _api.post('/forum/read-all');
+    await _invalidateForumLists();
+  }
+
+  Future<void> _invalidateForumLists() => Utils.instance.removeMetaWhere(
+        (k) => k == 'forum_tree' ||
+            k.startsWith('dashboard_') ||
+            k.startsWith('forum_') && !k.startsWith('forum_threads_') && !k.startsWith('forum_more_'),
+      );
 
   // ---------------- 主题 ----------------
+
+  /// 主题详情缓存（含主贴 info、各楼层 posts 与 attachments）；首帧同步读取。
+  static ThreadDetail? cachedThreadDetail(
+    int tid, {
+    int page = 1,
+    int limit = 20,
+    bool authorOnly = false,
+  }) =>
+      cached(
+        threadDetailKey(tid, page: page, limit: limit, authorOnly: authorOnly),
+        ThreadDetail.fromJson,
+      );
+
+  static Map<String, dynamic> cachedThreadPermission(int tid) =>
+      cached(threadPermissionKey(tid), asMap) ?? const {};
+
+  static bool cachedLikeStatus(int tid) =>
+      cached(likeStatusKey(tid), (raw) => asBool(asMap(raw)['liked'])) ?? false;
+
+  static Map<int, UserCard> cachedUserCards(List<int> uids) =>
+      cached(userCardsKey(uids), _decodeUserCards) ?? const {};
+
+  static Map<int, UserCard> _decodeUserCards(dynamic raw) => asMap(raw).map(
+        (key, value) => MapEntry(asInt(key), UserCard.fromJson(value)),
+      );
+
+  /// 清理某个主题的全部页缓存（回复/编辑/删除后失效）。
+  static Future<void> invalidateThreadDetail(int tid) =>
+      Utils.instance.removeMetaWhere(
+        (k) => k.startsWith('${scopePrefix()}td_${tid}_'),
+      );
 
   Future<ThreadDetail> threadDetail(
     int tid, {
@@ -252,13 +392,22 @@ class AppRepository {
     bool authorOnly = false,
   }) async {
     final path = authorOnly ? '/thread/$tid/author-posts' : '/thread/$tid';
-    return ThreadDetail.fromJson(
-      await _api.get(path, queryParameters: {'page': page, 'limit': limit}),
-    );
+    return ThreadDetail.fromJson(await _cachedGet(
+      threadDetailKey(tid, page: page, limit: limit, authorOnly: authorOnly),
+      path,
+      queryParameters: {'page': page, 'limit': limit},
+    ));
   }
 
   Future<Map<String, dynamic>> threadPermission(int tid) async =>
-      asMap(await _api.get('/thread/$tid/permission'));
+      asMap(await _cachedGet(threadPermissionKey(tid), '/thread/$tid/permission'));
+
+  /// 点赞状态缓存（仅登录态使用；离线时沿用上次结果）。
+  Future<bool> likeStatus(int tid) async => asBool(asMap(await _cachedGet(
+        likeStatusKey(tid),
+        '/interact/like/status',
+        queryParameters: {'like_type': 1, 'item_id': tid},
+      ))['liked']);
 
   Future<Map<String, dynamic>> createThread({
     required int fid,
@@ -267,17 +416,26 @@ class AppRepository {
     int typeid = 0,
     String? contentHtml,
   }) async {
-    return asMap(await _api.post('/thread', data: {
+    final data = asMap(await _api.post('/thread', data: {
       'fid': fid,
       'title': title,
       'typeid': typeid,
       'content': content,
       'content_html': ?contentHtml,
     }));
+    await Utils.instance.removeMetaWhere((k) =>
+        k.startsWith('latest_threads_') ||
+        k.startsWith('latest_more_') ||
+        k.startsWith('dashboard_') ||
+        k.startsWith('forum_threads_${fid}_') ||
+        k.startsWith('forum_more_${fid}_') ||
+        k == myListKey('threads'));
+    return data;
   }
 
   Future<void> replyThread(int tid, String content) async {
     await _api.post('/thread/$tid/reply', data: {'content': content});
+    await invalidateThreadDetail(tid);
   }
 
   Future<void> updateThread(int tid, {String? title, String? content}) async {
@@ -285,56 +443,114 @@ class AppRepository {
       'title': ?title,
       'content': ?content,
     });
+    await invalidateThreadDetail(tid);
   }
 
-  Future<void> deleteThread(int tid) async => await _api.delete('/thread/$tid');
+  Future<void> deleteThread(int tid) async {
+    await _api.delete('/thread/$tid');
+    await invalidateThreadDetail(tid);
+  }
 
-  Future<void> setDisplayOrder(int tid, int level) async =>
-      await _api.put('/thread/$tid/displayorder', data: {'level': level});
+  Future<void> setDisplayOrder(int tid, int level) async {
+    await _api.put('/thread/$tid/displayorder', data: {'level': level});
+    await invalidateThreadDetail(tid);
+  }
 
-  Future<void> setDigest(int tid, int level) async =>
-      await _api.put('/thread/$tid/digest', data: {'level': level});
+  Future<void> setDigest(int tid, int level) async {
+    await _api.put('/thread/$tid/digest', data: {'level': level});
+    await invalidateThreadDetail(tid);
+  }
 
-  Future<void> setThreadIcon(int tid, String icon) async =>
-      await _api.put('/thread/$tid/icon', data: {'icon': icon});
+  Future<void> setThreadIcon(int tid, String icon) async {
+    await _api.put('/thread/$tid/icon', data: {'icon': icon});
+    await invalidateThreadDetail(tid);
+  }
 
-  Future<void> moveThread(int tid, int fid) async =>
-      await _api.put('/thread/$tid/move', data: {'fid': fid});
+  Future<void> moveThread(int tid, int fid) async {
+    await _api.put('/thread/$tid/move', data: {'fid': fid});
+    await invalidateThreadDetail(tid);
+  }
 
   // ---------------- 用户与互动 ----------------
 
+  /// 个人资料涉及权限与登录态，始终实时读取，不落离线缓存。
   Future<UserProfile> profile() async =>
       UserProfile.fromJson(await _api.get('/user/profile'));
+
+  static Map<String, dynamic>? cachedUserInfo(int uid) =>
+      cached<Map<String, dynamic>?>(
+        userInfoKey(uid),
+        (raw) => raw is Map ? Map<String, dynamic>.from(raw) : null,
+      );
+
+  static List<ThreadRow> cachedUserThreads(
+    int uid, {
+    int beforeTid = 0,
+    int limit = 20,
+  }) =>
+      cached(
+        userThreadsKey(uid, beforeTid: beforeTid, limit: limit),
+        _decodeThreadRows,
+      ) ??
+      const [];
+
+  static List<ThreadRow> cachedMyThreads() =>
+      cached(myListKey('threads'), _decodeThreadRows) ?? const [];
+
+  static List<ThreadRow> cachedMyReplies() =>
+      cached(myListKey('replies'), _decodeThreadRows) ?? const [];
+
+  static List<ThreadRow> cachedMyFavorites() =>
+      cached(myListKey('favorites'), _decodeThreadRows) ?? const [];
+
+  static List<ThreadRow> cachedHistory() =>
+      cached(myListKey('history'), _decodeThreadRows) ?? const [];
+
+  static List<NotificationItem> cachedNotifications() =>
+      cached(notificationsKey(), cachedNotificationsFromRaw) ?? const [];
+
+  static List<ThreadRow> _decodeThreadRows(dynamic raw) =>
+      asList(raw).map(ThreadRow.fromJson).toList();
 
   Future<Map<int, UserCard>> userCards(List<int> uids) async {
     final ids = uids.where((u) => u > 0).toSet().take(50).toList();
     if (ids.isEmpty) return {};
-    final raw = asMap(await _api.get('/user/cards/${ids.join(',')}'));
-    return raw.map((key, value) => MapEntry(asInt(key), UserCard.fromJson(value)));
+    return _decodeUserCards(await _cachedGet(
+      userCardsKey(ids),
+      '/user/cards/${ids.join(',')}',
+    ));
   }
 
   Future<Map<String, dynamic>> userInfo(int uid) async =>
-      asMap(await _api.get('/user/$uid'));
+      asMap(await _cachedGet(userInfoKey(uid), '/user/$uid'));
 
-  Future<List<ThreadRow>> userThreads(int uid, {int beforeTid = 0, int limit = 20}) async =>
-      asList(await _api.get('/user/$uid/threads',
-              queryParameters: {'before_tid': beforeTid, 'limit': limit}))
-          .map(ThreadRow.fromJson)
-          .toList();
+  Future<List<ThreadRow>> userThreads(
+    int uid, {
+    int beforeTid = 0,
+    int limit = 20,
+  }) async =>
+      _decodeThreadRows(await _cachedGet(
+        userThreadsKey(uid, beforeTid: beforeTid, limit: limit),
+        '/user/$uid/threads',
+        queryParameters: {'before_tid': beforeTid, 'limit': limit},
+      ));
 
   Future<List<ThreadRow>> myThreads() async =>
-      asList(await _api.get('/user/threads')).map(ThreadRow.fromJson).toList();
+      _decodeThreadRows(await _cachedGet(myListKey('threads'), '/user/threads'));
 
   Future<List<ThreadRow>> myReplies() async =>
-      asList(await _api.get('/user/replies')).map(ThreadRow.fromJson).toList();
+      _decodeThreadRows(await _cachedGet(myListKey('replies'), '/user/replies'));
 
   Future<List<ThreadRow>> myFavorites() async =>
-      asList(await _api.get('/user/favorites')).map(ThreadRow.fromJson).toList();
+      _decodeThreadRows(await _cachedGet(myListKey('favorites'), '/user/favorites'));
 
   Future<List<ThreadRow>> history() async =>
-      asList(await _api.get('/user/history')).map(ThreadRow.fromJson).toList();
+      _decodeThreadRows(await _cachedGet(myListKey('history'), '/user/history'));
 
-  Future<void> clearHistory() async => await _api.delete('/user/history');
+  Future<void> clearHistory() async {
+    await _api.delete('/user/history');
+    await Utils.instance.removeMeta(myListKey('history'));
+  }
 
   Future<void> updateProfile(Map<String, dynamic> payload) async =>
       await _api.put('/user/profile', data: payload);
@@ -344,31 +560,73 @@ class AppRepository {
           data: {'old_password': oldPassword, 'new_password': newPassword});
 
   Future<List<NotificationItem>> notifications() async =>
-      asList(asMap(await _api.get('/user/notifications'))['list'])
-          .map(NotificationItem.fromJson)
-          .toList();
+      cachedNotificationsFromRaw(await _cachedGet(
+        notificationsKey(),
+        '/user/notifications',
+      ));
+
+  static List<NotificationItem> cachedNotificationsFromRaw(dynamic raw) =>
+      asList(asMap(raw)['list']).map(NotificationItem.fromJson).toList();
 
   Future<int> notifyUnread() async =>
       asInt(asMap(await _api.get('/user/notifications/unread'))['count']);
 
-  Future<void> notifyRead(int id) async => await _api.put('/user/notifications/$id/read');
-  Future<void> notifyReadAll() async => await _api.put('/user/notifications/read_all');
+  /// 标记通知已读时同步修正缓存里的未读标记，避免下次离线打开又显示为未读。
+  Future<void> notifyRead(int id) async {
+    await _api.put('/user/notifications/$id/read');
+    _patchCachedNotifications((item) {
+      if (asInt(item['id']) == id) item['is_read'] = 1;
+    });
+  }
 
-  Future<void> like(String likeType, int itemId) async =>
-      await _api.post('/interact/like',
-          data: {'like_type': likeType, 'item_id': itemId});
+  Future<void> notifyReadAll() async {
+    await _api.put('/user/notifications/read_all');
+    _patchCachedNotifications((item) => item['is_read'] = 1);
+  }
 
-  Future<void> unlike(String likeType, int itemId) async =>
-      await _api.delete('/interact/like',
-          data: {'like_type': likeType, 'item_id': itemId});
+  void _patchCachedNotifications(void Function(Map<String, dynamic> item) patch) {
+    final raw = Utils.instance.readMeta<dynamic>(notificationsKey(), (v) => v);
+    if (raw is! Map<String, dynamic>) return;
+    final patched = <dynamic>[];
+    for (final entry in asList(raw['list'])) {
+      if (entry is Map) {
+        final item = Map<String, dynamic>.from(entry);
+        patch(item);
+        patched.add(item);
+      } else {
+        patched.add(entry);
+      }
+    }
+    Utils.instance.writeMeta(notificationsKey(), {...raw, 'list': patched});
+  }
 
-  Future<void> favorite(String favType, int itemId) async =>
-      await _api.post('/interact/favorite',
-          data: {'fav_type': favType, 'item_id': itemId});
+  Future<void> like(String likeType, int itemId) async {
+    await _api.post('/interact/like',
+        data: {'like_type': likeType, 'item_id': itemId});
+    if (asInt(likeType) == 1) {
+      await Utils.instance.writeMeta(likeStatusKey(itemId), {'liked': true});
+    }
+  }
 
-  Future<void> unfavorite(String favType, int itemId) async =>
-      await _api.delete('/interact/favorite',
-          data: {'fav_type': favType, 'item_id': itemId});
+  Future<void> unlike(String likeType, int itemId) async {
+    await _api.delete('/interact/like',
+        data: {'like_type': likeType, 'item_id': itemId});
+    if (asInt(likeType) == 1) {
+      await Utils.instance.writeMeta(likeStatusKey(itemId), {'liked': false});
+    }
+  }
+
+  Future<void> favorite(String favType, int itemId) async {
+    await _api.post('/interact/favorite',
+        data: {'fav_type': favType, 'item_id': itemId});
+    await Utils.instance.removeMeta(myListKey('favorites'));
+  }
+
+  Future<void> unfavorite(String favType, int itemId) async {
+    await _api.delete('/interact/favorite',
+        data: {'fav_type': favType, 'item_id': itemId});
+    await Utils.instance.removeMeta(myListKey('favorites'));
+  }
 
   Future<void> report(int tid, {int pid = 0, String reason = ''}) async =>
       await _api.post('/interact/report',
