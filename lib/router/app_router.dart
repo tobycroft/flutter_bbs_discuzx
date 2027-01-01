@@ -18,6 +18,7 @@ import '../ui/screens/search_screen.dart';
 import '../ui/screens/thread_screen.dart';
 import '../ui/screens/user_space_screen.dart';
 import '../ui/widgets/app_scaffold.dart';
+import '../ui/widgets/common.dart';
 
 GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
   AuthState auth() => ref.read(authProvider);
@@ -26,7 +27,8 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
     final location = state.matchedLocation;
     final current = auth();
     if (location == '/login' || location == '/register') {
-      if (current.isLogin && state.uri.queryParameters['redirect'] == null) {
+      if (current.isLogin &&
+          safeRedirect(state.uri.queryParameters['redirect']) == null) {
         return '/';
       }
       return null;
@@ -58,7 +60,12 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
           GoRoute(path: '/forums', builder: (_, _) => const ForumDirectoryScreen()),
           GoRoute(path: '/forum/:fid', builder: (_, state) =>
               ForumScreen(fid: int.tryParse(state.pathParameters['fid'] ?? '') ?? 0)),
-          GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
+          GoRoute(
+            path: '/search',
+            builder: (_, state) => SearchScreen(
+              initialKeyword: state.uri.queryParameters['keyword'] ?? '',
+            ),
+          ),
           GoRoute(path: '/notifications', builder: (_, _) => const NotificationsScreen()),
           GoRoute(path: '/me', builder: (_, _) => const ProfileScreen()),
           GoRoute(path: '/admin', builder: (_, _) => const AdminScreen()),

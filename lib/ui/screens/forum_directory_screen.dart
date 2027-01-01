@@ -30,7 +30,7 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
   void initState() {
     super.initState();
     _repo = ref.read(repositoryProvider);
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
     _load();
   }
 
@@ -54,7 +54,7 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
       ]);
       if (!mounted) return;
       setState(() {
-        _groups = results[0] as List<ForumGroup>;
+        _groups = visibleForumGroups(results[0] as List<ForumGroup>);
         _latest = results[1] as List<ThreadRow>;
         _replies = results[2] as List<ThreadRow>;
         _hot = results[3] as List<ThreadRow>;

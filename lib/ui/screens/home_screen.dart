@@ -220,20 +220,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             IconButton(
               tooltip: '管理后台',
               icon: const Icon(Icons.admin_panel_settings_outlined),
-              onPressed: () => context.go('/admin'),
+              onPressed: () => context.push('/admin'),
             ),
           const DisplayModeMenuButton(),
           if (auth.isLogin)
             Padding(
               padding: const EdgeInsets.only(right: 6),
               child: GestureDetector(
-                onTap: () => context.go('/me'),
+                onTap: () => context.push('/me'),
                 child: Avatar(url: auth.avatarUrl, name: auth.username, radius: 16),
               ),
             )
           else
             TextButton(
-              onPressed: () => context.go('/login'),
+              onPressed: () => context.push('/login'),
               child: const Text('登录'),
             ),
         ],

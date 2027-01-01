@@ -210,6 +210,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.symmetric(horizontal: 12),
                               children: forum.subforums
+                                  .where((sub) => sub.canAccess)
                                   .map((sub) => Padding(
                                         padding: const EdgeInsets.only(right: 8),
                                         child: ActionChip(

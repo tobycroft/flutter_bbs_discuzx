@@ -123,7 +123,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             captchaCode: _captcha.text.trim(),
           );
       if (!mounted) return;
-      final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
+      final redirect = safeRedirect(
+        GoRouterState.of(context).uri.queryParameters['redirect'],
+      );
       context.go(redirect ?? '/');
     } catch (e) {
       if (!mounted) return;
@@ -229,7 +231,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     Text('还没有账号？',
                         style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
                     TextButton(
-                      onPressed: () => context.go('/register'),
+                      onPressed: () {
+                        final redirect = safeRedirect(
+                          GoRouterState.of(context).uri.queryParameters['redirect'],
+                        );
+                        if (redirect == null) {
+                          context.push('/register');
+                        } else {
+                          context.push(
+                            '/register?redirect=${Uri.encodeComponent(redirect)}',
+                          );
+                        }
+                      },
                       child: const Text('立即注册'),
                     ),
                   ],

@@ -81,7 +81,8 @@ class AppScaffold extends ConsumerWidget {
           final target = routes[index];
           if (target == '/me' || target == '/notifications') {
             if (!auth.isLogin) {
-              context.go('/login?redirect=${Uri.encodeComponent(target)}');
+              // 登录作为独立的推送页打开，返回键回到触发登录前的页面。
+              context.push('/login?redirect=${Uri.encodeComponent(target)}');
               return;
             }
           }

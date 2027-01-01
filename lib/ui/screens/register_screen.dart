@@ -76,7 +76,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             captchaId: _captchaData.id,
             captchaCode: _captcha.text.trim(),
           );
-      if (mounted) context.go('/');
+      if (!mounted) return;
+      final redirect = safeRedirect(
+        GoRouterState.of(context).uri.queryParameters['redirect'],
+      );
+      context.go(redirect ?? '/');
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = '$e');
@@ -163,7 +167,22 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   child: Text(busy ? '注册中…' : '注 册'),
                 ),
                 TextButton(
-                  onPressed: () => context.go('/login'),
+                  onPressed: () {
+                    if (context.canPop()) {
+                      context.pop();
+                      return;
+                    }
+                    final redirect = safeRedirect(
+                      GoRouterState.of(context).uri.queryParameters['redirect'],
+                    );
+                    if (redirect == null) {
+                      context.push('/login');
+                    } else {
+                      context.push(
+                        '/login?redirect=${Uri.encodeComponent(redirect)}',
+                      );
+                    }
+                  },
                   child: const Text('已有账号？去登录'),
                 ),
               ],

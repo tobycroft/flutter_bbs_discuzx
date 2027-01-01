@@ -98,7 +98,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
 
   Future<void> _toggleLike() async {
     if (!ref.read(authProvider).isLogin) {
-      context.go('/login?redirect=/thread/${widget.tid}');
+      context.push('/login?redirect=/thread/${widget.tid}');
       return;
     }
     try {
@@ -116,7 +116,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
 
   Future<void> _toggleFavorite() async {
     if (!ref.read(authProvider).isLogin) {
-      context.go('/login?redirect=/thread/${widget.tid}');
+      context.push('/login?redirect=/thread/${widget.tid}');
       return;
     }
     try {

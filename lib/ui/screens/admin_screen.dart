@@ -223,7 +223,7 @@ class _AdminScreenState extends ConsumerState<AdminScreen>
             IconButton(
               tooltip: '内容管理',
               icon: const Icon(Icons.gavel_outlined),
-              onPressed: () => context.go('/moderation'),
+              onPressed: () => context.push('/moderation'),
             ),
           IconButton(
             tooltip: '刷新',

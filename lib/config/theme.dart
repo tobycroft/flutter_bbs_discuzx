@@ -79,7 +79,9 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(46),
+          // 不能用 Size.fromHeight（minWidth 为 infinity），
+          // 否则与 Expanded 同处一行时会触发无限宽度布局异常。
+          minimumSize: const Size(64, 46),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),

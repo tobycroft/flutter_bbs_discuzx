@@ -102,7 +102,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                     style: Theme.of(context).textTheme.bodyMedium),
                 const SizedBox(height: 20),
                 FilledButton(
-                  onPressed: () => context.go('/login'),
+                  onPressed: () =>
+                      context.push('/login?redirect=${Uri.encodeComponent('/me')}'),
                   child: const Text('登录 / 注册'),
                 ),
               ],
@@ -175,7 +176,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                                 color: scheme.primaryContainer,
                                 text: scheme.onPrimaryContainer,
                                 icon: Icons.admin_panel_settings_rounded,
-                                onTap: () => context.go('/admin'),
+                                onTap: () => context.push('/admin'),
                               ),
                             if (profile.canManageReports)
                               _RoleBadge(
@@ -183,7 +184,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                                 color: scheme.tertiaryContainer,
                                 text: scheme.onTertiaryContainer,
                                 icon: Icons.gavel_rounded,
-                                onTap: () => context.go('/moderation'),
+                                onTap: () => context.push('/moderation'),
                               ),
                           ],
                         ),

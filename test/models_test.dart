@@ -43,6 +43,38 @@ void main() {
     expect(group.forums.single.subforums.single.fid, 11);
   });
 
+  test('visibleForumGroups 按 canAccess 过滤游客无权版块', () {
+    final groups = [
+      ForumGroup.fromJson({
+        'group_id': 1,
+        'name': '公开分区',
+        'forums': [
+          {
+            'fid': 10,
+            'name': '公开版',
+            'can_access': true,
+            'subforums': [
+              {'fid': 11, 'name': '公开子版', 'can_access': true},
+              {'fid': 12, 'name': '受限子版', 'can_access': false},
+            ],
+          },
+          {'fid': 13, 'name': '受限版', 'can_access': false},
+        ],
+      }, 0),
+      ForumGroup.fromJson({
+        'group_id': 2,
+        'name': '全受限分区',
+        'forums': [
+          {'fid': 20, 'name': '内部版', 'can_access': false},
+        ],
+      }, 1),
+    ];
+    final visible = visibleForumGroups(groups);
+    expect(visible.length, 1);
+    expect(visible.single.forums.map((f) => f.fid), [10]);
+    expect(visible.single.forums.single.subforums.map((s) => s.fid), [11]);
+  });
+
   test('ThreadDetail 解析楼层、附件与分页', () {
     final detail = ThreadDetail.fromJson({
       'thread': {'tid': 99, 'title': '标题', 'content_html': '<p>正文</p>'},

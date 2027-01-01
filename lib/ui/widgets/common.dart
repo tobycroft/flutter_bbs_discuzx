@@ -7,6 +7,14 @@ import '../../core/format.dart';
 import '../../data/models.dart';
 import 'animated_image.dart';
 
+/// 仅允许站内相对路径作为登录后的回跳目标，避免跳回登录页或站外地址。
+String? safeRedirect(String? raw) {
+  if (raw == null || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  final uri = Uri.tryParse(raw);
+  if (uri == null || uri.path == '/login' || uri.path == '/register') return null;
+  return raw;
+}
+
 void showToast(BuildContext context, String message, {bool error = false}) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;

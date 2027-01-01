@@ -97,7 +97,8 @@ class _PostThreadScreenState extends ConsumerState<PostThreadScreen> {
       final tid = asInt(res['tid'] ?? res['id']);
       showToast(context, '发布成功');
       if (tid > 0) {
-        context.go('/thread/$tid');
+        // 替换发帖页而非重置整栈，返回键回到原来的版块页。
+        context.replace('/thread/$tid');
       } else {
         context.pop();
       }

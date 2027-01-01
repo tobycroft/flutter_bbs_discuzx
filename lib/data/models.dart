@@ -186,6 +186,41 @@ class ForumGroup {
   }
 }
 
+/// 与 Web 端 ForumSectionList 一致：只保留当前用户有权访问的版块与子版块。
+/// 游客因此只会看到允许游客查看的版块，数量与登录后可能不同。
+List<ForumGroup> visibleForumGroups(List<ForumGroup> groups) => groups
+    .map(
+      (g) => ForumGroup(
+        id: g.id,
+        name: g.name,
+        forums: g.forums
+            .where((f) => f.canAccess)
+            .map(
+              (f) => Forum(
+                fid: f.fid,
+                parentFid: f.parentFid,
+                name: f.name,
+                desc: f.desc,
+                rules: f.rules,
+                threads: f.threads,
+                posts: f.posts,
+                todayPosts: f.todayPosts,
+                moderators: f.moderators,
+                isContainer: f.isContainer,
+                canAccess: f.canAccess,
+                canPost: f.canPost,
+                canModerate: f.canModerate,
+                newThreadCount: f.newThreadCount,
+                types: f.types,
+                subforums: f.subforums.where((s) => s.canAccess).toList(),
+              ),
+            )
+            .toList(),
+      ),
+    )
+    .where((g) => g.forums.isNotEmpty)
+    .toList();
+
 /// 首页轮播图：来自 /forum/dashboard/images，点击跳转到对应主题。
 class BannerItem {
   final int tid;
