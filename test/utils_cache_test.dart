@@ -170,6 +170,19 @@ void main() {
     });
   });
 
+  test('isSupportedImage 拒绝 AVIF 并接受 Flutter 可解码格式', () {
+    expect(Utils.isSupportedImage(Uint8List.fromList([
+      0x00, 0x00, 0x00, 0x1C, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66,
+    ])), isFalse);
+    expect(Utils.isSupportedImage(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])), isTrue);
+    expect(Utils.isSupportedImage(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])), isTrue);
+    expect(Utils.isSupportedImage(Uint8List.fromList([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])), isTrue);
+    expect(Utils.isSupportedImage(Uint8List.fromList([
+      0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+    ])), isTrue);
+    expect(Utils.isSupportedImage(Uint8List.fromList([0, 1, 2])), isFalse);
+  });
+
   test('findForumInGroups 支持在缓存树中按 fid 查子版块', () {
     const groups = [
       ForumGroup(

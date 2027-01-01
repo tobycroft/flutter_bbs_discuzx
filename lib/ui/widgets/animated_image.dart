@@ -83,7 +83,8 @@ class _AnimatedImageState extends State<AnimatedImage> {
     if (data == null && url != null) {
       try {
         data = await Utils.instance.load(url);
-      } catch (e) {
+      } catch (e, st) {
+        debugPrint('[AnimatedImage] load failed: $url -> $e\n$st');
         if (!mounted) return;
         setState(() => _error = e);
         return;

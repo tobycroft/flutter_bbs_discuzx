@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../config/api_config.dart';
 import 'proxy_manager.dart';
 
 /// AOSS 取件码解析结果。
@@ -108,13 +109,16 @@ class Utils {
   }
 
   Future<List<Directory>> _candidateRoots() async {
+    // 正式版与测试版包名/UID 不同，公共 Download 目录必须按渠道隔离，
+    // 否则一方创建的 .bbs / .tmp 文件另一方无法覆盖或删除。
+    final cacheDir = '.cache/${ApiConfig.releaseChannel}';
     final candidates = <Directory>[
-      Directory('/sdcard/Download/discuz/.cache'),
+      Directory('/sdcard/Download/discuz/$cacheDir'),
     ];
     try {
       final external = await getExternalStorageDirectory();
       if (external != null) {
-        candidates.add(Directory('${external.path}/Download/discuz/.cache'));
+        candidates.add(Directory('${external.path}/Download/discuz/$cacheDir'));
       }
     } catch (_) {}
     try {
@@ -267,6 +271,32 @@ class Utils {
     return out;
   }
 
+  /// Flutter 自带解码器支持 JPEG / PNG / GIF / WebP / BMP，不支持 AVIF。
+  /// CDN 可能按 Accept 协商返回 AVIF，命中这类旧缓存时必须拒绝并重新下载。
+  @visibleForTesting
+  static bool isSupportedImage(Uint8List bytes) {
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return true; // JPEG
+    }
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+        bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A) {
+      return true; // PNG
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38) {
+      return true; // GIF
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+        bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50) {
+      return true; // WebP
+    }
+    if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) return true; // BMP
+    return false;
+  }
+
   /// 只查本地，不发起网络请求。
   Future<Uint8List?> readLocal(String url) async {
     final key = cacheKey(url);
@@ -282,7 +312,15 @@ class Utils {
       final bytes = await file.readAsBytes();
       if (bytes.isEmpty) return null;
       final decoded = decodeCacheBytes(bytes);
-      return decoded.isEmpty ? null : decoded;
+      if (decoded.isEmpty) return null;
+      if (!isSupportedImage(decoded)) {
+        // 清掉 AVIF 等无法解码的旧缓存，下次重新按 ACCEPT 协商下载。
+        try {
+          await file.delete();
+        } catch (_) {}
+        return null;
+      }
+      return decoded;
     } catch (_) {
       return null;
     }
@@ -320,7 +358,8 @@ class Utils {
     final client = ProxyManager.instance.createHttpClient();
     try {
       final request = await client.getUrl(uri);
-      request.headers.set('Accept', 'image/avif,image/webp,image/*,*/*;q=0.8');
+      // 不能声明接受 AVIF：CDN 会返回 AVIF，而 Flutter 内置解码器不支持，导致破图。
+      request.headers.set('Accept', 'image/webp,image/png,image/jpeg,image/gif,*/*;q=0.8');
       final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
         throw HttpException('图片下载失败 HTTP ${response.statusCode}: $url');
@@ -329,11 +368,22 @@ class Utils {
       if (bytes.isEmpty) {
         throw HttpException('图片内容为空: $url');
       }
+      if (!isSupportedImage(bytes)) {
+        throw HttpException('不支持的图片格式: $url');
+      }
       final file = await _imageFile(key);
-      final tmp = File('${file.path}.tmp');
+      // 临时文件名必须唯一，避免同一文件 ID 的不同取件码并发下载互相覆盖。
+      final tmp = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
       await tmp.writeAsBytes(encodeCacheBytes(bytes));
-      if (file.existsSync()) await file.delete();
-      await tmp.rename(file.path);
+      try {
+        if (file.existsSync()) await file.delete();
+        await tmp.rename(file.path);
+      } catch (_) {
+        // 目标文件被并发替换/删除时清理临时文件，保留已下载字节直接返回。
+        try {
+          if (tmp.existsSync()) await tmp.delete();
+        } catch (_) {}
+      }
       if (++_downloadCount % 20 == 0) _trimImages();
       return bytes;
     } finally {

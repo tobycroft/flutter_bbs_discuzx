@@ -1,5 +1,5 @@
+import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,8 +46,11 @@ void main() {
     });
     await Utils.instance.init(rootOverride: dir);
     final key = Utils.cacheKey(_imgUrl);
-    File('${dir.path}/images/$key.bbs')
-        .writeAsBytesSync(Utils.encodeCacheBytes(Uint8List.fromList([0, 1, 2])));
+    // 1x1 透明 PNG，满足 isSupportedImage 魔数校验。
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+    File('${dir.path}/images/$key.bbs').writeAsBytesSync(
+      Utils.encodeCacheBytes(base64Decode(png)),
+    );
 
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
