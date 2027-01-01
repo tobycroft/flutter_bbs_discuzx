@@ -19,11 +19,12 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     with SingleTickerProviderStateMixin {
   late final AppRepository _repo;
   late final TabController _tabs;
-  List<ForumGroup> _groups = AppRepository.cachedTree();
-  List<ThreadRow> _latest = [];
-  List<ThreadRow> _replies = [];
-  List<ThreadRow> _hot = [];
+  List<ForumGroup> _groups = visibleForumGroups(AppRepository.cachedTree());
+  List<ThreadRow> _latest = AppRepository.cachedDashboardThreads();
+  List<ThreadRow> _replies = AppRepository.cachedDashboardReplies();
+  List<ThreadRow> _hot = AppRepository.cachedDashboardHot();
   bool _loading = true;
+  bool _updating = true;
   String? _error;
 
   @override
@@ -31,10 +32,12 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     super.initState();
     _repo = ref.read(repositoryProvider);
     _tabs = TabController(length: 4, vsync: this);
-    // 有本地缓存时先展示缓存版块，再静默拉取最新数据。
-    _groups = visibleForumGroups(_groups);
-    _loading = _groups.isEmpty;
-    _load(silent: _groups.isNotEmpty);
+    // 首帧直接展示缓存版块与标签内容，再后台拉取最新数据回填。
+    _loading = _groups.isEmpty &&
+        _latest.isEmpty &&
+        _replies.isEmpty &&
+        _hot.isEmpty;
+    _load(silent: !_loading);
   }
 
   @override
@@ -43,9 +46,16 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     super.dispose();
   }
 
+  bool get _hasCachedContent =>
+      _groups.isNotEmpty ||
+      _latest.isNotEmpty ||
+      _replies.isNotEmpty ||
+      _hot.isNotEmpty;
+
   Future<void> _load({bool silent = false}) async {
     setState(() {
-      _loading = !silent && _groups.isEmpty;
+      _updating = true;
+      _loading = !silent && !_hasCachedContent;
       _error = null;
     });
     try {
@@ -62,13 +72,15 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
         _replies = results[2] as List<ThreadRow>;
         _hot = results[3] as List<ThreadRow>;
         _loading = false;
+        _updating = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         // 有本地缓存时保留缓存内容，不因后台刷新失败而整页报错。
-        if (_groups.isEmpty) _error = '$e';
+        if (!_hasCachedContent) _error = '$e';
         _loading = false;
+        _updating = false;
       });
     }
   }
@@ -87,8 +99,8 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     ref.listen(authProvider, (previous, next) {
-      if (previous?.isLogin != next.isLogin) {
-        _load(silent: _groups.isNotEmpty);
+      if (previous != null && previous.isLogin != next.isLogin) {
+        _load(silent: _hasCachedContent);
       }
     });
     return Scaffold(
@@ -112,27 +124,34 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
           ],
         ),
       ),
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorView(message: _error!, onRetry: _load)
-              : TabBarView(
-                  controller: _tabs,
-                  children: [
-                    RefreshIndicator(
-                      onRefresh: _load,
-                      child: _groups.isEmpty
-                          ? const EmptyState(message: '暂无版块')
-                          : ListView(
-                              padding: const EdgeInsets.only(bottom: 24),
-                              children: _groups.map((g) => _groupCard(g, scheme)).toList(),
-                            ),
-                    ),
-                    _threadTab(_latest),
-                    _threadTab(_replies),
-                    _threadTab(_hot),
-                  ],
-                ),
+      body: Column(
+        children: [
+          if (_updating) const DataUpdatingBanner(),
+          Expanded(
+            child: _loading
+                ? const LoadingView()
+                : _error != null
+                    ? ErrorView(message: _error!, onRetry: _load)
+                    : TabBarView(
+                        controller: _tabs,
+                        children: [
+                          RefreshIndicator(
+                            onRefresh: _load,
+                            child: _groups.isEmpty
+                                ? const EmptyState(message: '暂无版块')
+                                : ListView(
+                                    padding: const EdgeInsets.only(bottom: 24),
+                                    children: _groups.map((g) => _groupCard(g, scheme)).toList(),
+                                  ),
+                          ),
+                          _threadTab(_latest),
+                          _threadTab(_replies),
+                          _threadTab(_hot),
+                        ],
+                      ),
+          ),
+        ],
+      ),
     );
   }
 

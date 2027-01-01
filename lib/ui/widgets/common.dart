@@ -27,6 +27,37 @@ void showToast(BuildContext context, String message, {bool error = false}) {
     ));
 }
 
+/// 顶部紧凑提示条：缓存内容已显示、后台正在拉取最新数据时出现。
+class DataUpdatingBanner extends StatelessWidget {
+  const DataUpdatingBanner({super.key, this.label = '数据更新中'});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      color: scheme.primaryContainer.withValues(alpha: 0.6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 13,
+            height: 13,
+            child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(fontSize: 12, color: scheme.onPrimaryContainer),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class LoadingView extends StatelessWidget {
   const LoadingView({super.key, this.message});
   final String? message;

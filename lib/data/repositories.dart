@@ -16,9 +16,24 @@ class AppRepository {
   AppRepository(this._api);
 
   final ApiClient _api;
+  final Map<String, Future<dynamic>> _inflight = {};
 
   Future<dynamic> get(String path, {Map<String, dynamic>? queryParameters}) =>
       _api.get(path, queryParameters: queryParameters);
+
+  /// 同一 GET 的并发调用共享同一个请求，避免启动预取与页面首刷重复下载。
+  Future<dynamic> _getOnce(String path, {Map<String, dynamic>? queryParameters}) {
+    final key = '$path?${queryParameters ?? const <String, dynamic>{}}';
+    final running = _inflight[key];
+    if (running != null) return running;
+    final future = _api.get(path, queryParameters: queryParameters);
+    // 注意：必须用语句块，避免把 remove 返回的 Future 当成 whenComplete 的待等待结果。
+    final tracked = future.whenComplete(() {
+      _inflight.remove(key);
+    });
+    _inflight[key] = tracked;
+    return tracked;
+  }
 
   // ---------------- 认证 ----------------
 
@@ -75,8 +90,58 @@ class AppRepository {
       Utils.instance.readMeta('forum_$fid', (raw) => Forum.fromJson(raw)) ??
       findForumInGroups(cachedTree(), fid);
 
+  /// 首页「新贴」首屏缓存（同步读取，供首帧直接展示）。
+  static ThreadPage? cachedLatestThreads({int limit = 20}) =>
+      Utils.instance.readMeta('latest_threads_$limit', ThreadPage.fromJson);
+
+  /// 版块目录「最新 / 回复 / 热门」标签缓存。
+  static List<ThreadRow> cachedDashboardThreads() =>
+      Utils.instance.readMeta('dashboard_threads', _threadRows) ?? const [];
+
+  static List<ThreadRow> cachedDashboardReplies() =>
+      Utils.instance.readMeta('dashboard_replies', _threadRows) ?? const [];
+
+  static List<ThreadRow> cachedDashboardHot() =>
+      Utils.instance.readMeta('dashboard_hot', _threadRows) ?? const [];
+
+  /// 版块详情页首屏主题列表缓存（默认排序与筛选）。
+  static ThreadPage? cachedForumThreads(
+    int fid, {
+    String order = 'lastpost',
+    int typeid = 0,
+    int digest = 0,
+  }) =>
+      Utils.instance.readMeta(
+        'forum_threads_${fid}_${order}_${typeid}_$digest',
+        ThreadPage.fromJson,
+      );
+
+  static List<ThreadRow> _threadRows(dynamic raw) =>
+      asList(raw).map(ThreadRow.fromJson).toList();
+
+  /// 进入 APP 后并发刷新首页与版块目录的全部首屏数据，结果写入本地缓存。
+  /// 单项失败不影响其余请求；与页面自身的刷新共享并发请求。
+  static Future<void> prefetchHomeAndForums(AppRepository repo) =>
+      Future.wait<void>([
+        _ignore(repo.site()),
+        _ignore(repo.dashboardImages()),
+        _ignore(repo.latestThreads(limit: 20)),
+        _ignore(repo.tree()),
+        _ignore(repo.dashboardThreads()),
+        _ignore(repo.dashboardReplies()),
+        _ignore(repo.dashboardHot()),
+      ]);
+
+  static Future<void> _ignore(Future<dynamic> future) async {
+    try {
+      await future;
+    } catch (_) {
+      // 单个接口失败时保留已有缓存，页面仍可正常展示。
+    }
+  }
+
   Future<SiteInfo> site() async {
-    final raw = await _api.get('/forum/site');
+    final raw = await _getOnce('/forum/site');
     await Utils.instance.writeMeta('site_info', raw);
     return SiteInfo.fromJson(raw);
   }
@@ -84,22 +149,31 @@ class AppRepository {
   Future<ForumStats> stats() async => ForumStats.fromJson(await _api.get('/forum/stats'));
 
   Future<List<ForumGroup>> tree() async {
-    final list = asList(await _api.get('/forum/tree'));
+    final list = asList(await _getOnce('/forum/tree'));
     await Utils.instance.writeMeta('forum_tree', list);
     return forumGroupsFromJson(list);
   }
 
-  Future<List<ThreadRow>> dashboardThreads() async =>
-      asList(await _api.get('/forum/dashboard/threads')).map(ThreadRow.fromJson).toList();
+  Future<List<ThreadRow>> dashboardThreads() async {
+    final list = asList(await _getOnce('/forum/dashboard/threads'));
+    await Utils.instance.writeMeta('dashboard_threads', list);
+    return list.map(ThreadRow.fromJson).toList();
+  }
 
-  Future<List<ThreadRow>> dashboardReplies() async =>
-      asList(await _api.get('/forum/dashboard/replies')).map(ThreadRow.fromJson).toList();
+  Future<List<ThreadRow>> dashboardReplies() async {
+    final list = asList(await _getOnce('/forum/dashboard/replies'));
+    await Utils.instance.writeMeta('dashboard_replies', list);
+    return list.map(ThreadRow.fromJson).toList();
+  }
 
-  Future<List<ThreadRow>> dashboardHot() async =>
-      asList(await _api.get('/forum/dashboard/hot')).map(ThreadRow.fromJson).toList();
+  Future<List<ThreadRow>> dashboardHot() async {
+    final list = asList(await _getOnce('/forum/dashboard/hot'));
+    await Utils.instance.writeMeta('dashboard_hot', list);
+    return list.map(ThreadRow.fromJson).toList();
+  }
 
   Future<List<BannerItem>> dashboardImages() async {
-    final list = asList(await _api.get('/forum/dashboard/images'));
+    final list = asList(await _getOnce('/forum/dashboard/images'));
     await Utils.instance.writeMeta('banners', list);
     return list.map(BannerItem.fromJson).toList();
   }
@@ -109,13 +183,18 @@ class AppRepository {
     String beforeDateline = '',
     int beforeTid = 0,
     int limit = 20,
-  }) async =>
-      ThreadPage.fromJson(await _api.get('/forum/latest-threads',
-          queryParameters: {
-            if (beforeDateline.isNotEmpty) 'before_dateline': beforeDateline,
-            if (beforeTid > 0) 'before_tid': beforeTid,
-            'limit': limit,
-          }));
+  }) async {
+    final raw = asMap(await _getOnce('/forum/latest-threads',
+        queryParameters: {
+          if (beforeDateline.isNotEmpty) 'before_dateline': beforeDateline,
+          if (beforeTid > 0) 'before_tid': beforeTid,
+          'limit': limit,
+        }));
+    if (beforeDateline.isEmpty && beforeTid == 0) {
+      await Utils.instance.writeMeta('latest_threads_$limit', raw);
+    }
+    return ThreadPage.fromJson(raw);
+  }
 
   Future<Map<int, Map<String, dynamic>>> latestPosts() async {
     final raw = asMap(await _api.get('/forum/latest-posts'));
@@ -151,7 +230,14 @@ class AppRepository {
       };
       query[orderKey] = cursor;
     }
-    return ThreadPage.fromJson(await _api.get('/forum/$fid/threads', queryParameters: query));
+    final raw = asMap(await _getOnce('/forum/$fid/threads', queryParameters: query));
+    if (cursor.isEmpty && beforeTid == 0) {
+      await Utils.instance.writeMeta(
+        'forum_threads_${fid}_${order}_${typeid}_$digest',
+        raw,
+      );
+    }
+    return ThreadPage.fromJson(raw);
   }
 
   Future<void> markForumRead(int fid) async => await _api.post('/forum/$fid/read');

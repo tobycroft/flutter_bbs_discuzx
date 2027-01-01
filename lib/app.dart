@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'config/theme.dart';
+import 'data/repositories.dart';
 import 'router/app_router.dart';
 import 'state/auth_controller.dart';
 import 'state/site_controller.dart';
@@ -19,12 +22,22 @@ class BbsApp extends ConsumerStatefulWidget {
 class _BbsAppState extends ConsumerState<BbsApp> {
   final ValueNotifier<int> _authTick = ValueNotifier(0);
   late final GoRouter _router;
+  bool _prefetchStarted = false;
 
   @override
   void initState() {
     super.initState();
     _router = createAppRouter(ref, _authTick);
     ref.read(updateProvider.notifier).scheduleAutoCheck();
+    // 登录态恢复后立刻并发刷新首页与版块目录，与页面自身刷新共享请求。
+    ref.listen(authProvider, (previous, next) => _startPrefetchIfReady(next.initializing));
+    _startPrefetchIfReady(ref.read(authProvider).initializing);
+  }
+
+  void _startPrefetchIfReady(bool initializing) {
+    if (_prefetchStarted || initializing) return;
+    _prefetchStarted = true;
+    unawaited(AppRepository.prefetchHomeAndForums(ref.read(repositoryProvider)));
   }
 
   @override

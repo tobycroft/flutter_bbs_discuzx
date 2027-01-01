@@ -39,6 +39,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _bannerIndex = 0;
   bool _bannerDragging = false;
   bool _loading = true;
+  bool _updating = true;
   bool _loadingMore = false;
   bool _hasMore = true;
   String? _error;
@@ -48,6 +49,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void initState() {
     super.initState();
     _repo = ref.read(repositoryProvider);
+    final cached = AppRepository.cachedLatestThreads();
+    if (cached != null) {
+      _threads = cached.list;
+      _hasMore = cached.hasMore;
+    } else {
+      // 旧版后端未部署 /forum/latest-threads 时使用看板缓存兜底。
+      final fallback = AppRepository.cachedDashboardThreads();
+      if (fallback.isNotEmpty) {
+        _threads = fallback;
+        _hasMore = false;
+      }
+    }
+    _loading = _banners.isEmpty && _threads.isEmpty;
     _scroll.addListener(_onScroll);
     _page.addListener(_onBannerPageChanged);
     _autoPlay = Timer.periodic(const Duration(seconds: 4), (_) => _nextBanner());
@@ -109,6 +123,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Future<void> _load() async {
     setState(() {
+      _updating = true;
       _loading = _banners.isEmpty && _threads.isEmpty;
       _error = null;
       _loadMoreError = null;
@@ -127,6 +142,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _hasMore = firstPage.hasMore;
         _bannerIndex = 0;
         _loading = false;
+        _updating = false;
       });
       if (_page.hasClients) {
         _page.jumpToPage(0);
@@ -145,14 +161,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             _hasMore = false;
             _bannerIndex = 0;
             _loading = false;
+            _updating = false;
           });
           return;
         } catch (_) {}
       }
       if (!mounted) return;
       setState(() {
+        // 有上次缓存时保留内容，仅在没有可展示数据时才显示整页错误。
         if (_banners.isEmpty && _threads.isEmpty) _error = '$e';
         _loading = false;
+        _updating = false;
       });
     }
   }
@@ -186,6 +205,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(authProvider, (previous, next) {
+      if (previous != null && previous.isLogin != next.isLogin) {
+        _load();
+      }
+    });
     final auth = ref.watch(authProvider);
     final site = ref.watch(siteProvider);
     final scheme = Theme.of(context).colorScheme;
@@ -238,21 +262,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          await _load();
-          await ref.read(siteProvider.notifier).loadSite();
-        },
-        child: _loading
-            ? ListView(
-                children: const [
-                  SizedBox(height: 120),
-                  LoadingView(),
-                ],
-              )
-            : _error != null
-                ? ErrorView(message: _error!, onRetry: _load)
-                : _buildContent(context, scheme),
+      body: Column(
+        children: [
+          if (_updating) const DataUpdatingBanner(),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () async {
+                await _load();
+                await ref.read(siteProvider.notifier).loadSite();
+              },
+              child: _loading
+                  ? ListView(
+                      children: const [
+                        SizedBox(height: 120),
+                        LoadingView(),
+                      ],
+                    )
+                  : _error != null
+                      ? ErrorView(message: _error!, onRetry: _load)
+                      : _buildContent(context, scheme),
+            ),
+          ),
+        ],
       ),
     );
   }

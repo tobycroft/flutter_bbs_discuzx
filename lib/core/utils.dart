@@ -51,7 +51,12 @@ class Utils {
   String get cacheRootPath => _root?.path ?? '(尚未初始化)';
 
   /// 启动时预加载私有缓存目录与元数据，保证首帧即可显示社区名称与版块。
-  Future<void> init() async {
+  /// [rootOverride] 供测试指定临时缓存根目录，避免依赖平台插件。
+  Future<void> init({Directory? rootOverride}) async {
+    if (rootOverride != null) {
+      rootOverride.createSync(recursive: true);
+      _root = rootOverride;
+    }
     final root = await _ensureRoot();
     final metaDir = Directory('${root.path}/meta');
     if (!metaDir.existsSync()) metaDir.createSync(recursive: true);
@@ -74,7 +79,11 @@ class Utils {
   /// Android 11+ 未获得“所有文件访问权限”时回退到 APP 外部私有目录。
   Future<Directory> _ensureRoot() async {
     final cached = _root;
-    if (cached != null) return cached;
+    if (cached != null) {
+      Directory('${cached.path}/images').createSync(recursive: true);
+      Directory('${cached.path}/meta').createSync(recursive: true);
+      return cached;
+    }
     Directory? root;
     for (final candidate in await _candidateRoots()) {
       if (_tryWritable(candidate)) {
@@ -125,6 +134,9 @@ class Utils {
       return false;
     }
   }
+
+  /// 清空内存中的元数据缓存（测试隔离用）。
+  void clearMeta() => _meta.clear();
 
   /// 同步读取启动阶段已预加载的元数据（无磁盘 IO）。
   T? readMeta<T>(String key, T Function(dynamic raw) decoder) {

@@ -28,6 +28,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
   int _beforeTid = 0;
   bool _hasMore = false;
   bool _loading = true;
+  bool _updating = true;
   bool _loadingMore = false;
   String? _error;
 
@@ -36,17 +37,28 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
     super.initState();
     _repo = ref.read(repositoryProvider);
     _forum = AppRepository.cachedForum(widget.fid);
+    final cachedPage = AppRepository.cachedForumThreads(widget.fid);
+    if (cachedPage != null) {
+      _threads = cachedPage.list;
+      _hasMore = cachedPage.hasMore;
+      if (cachedPage.list.isNotEmpty) {
+        final last = cachedPage.list.last;
+        _beforeTid = last.tid;
+        _cursor = '${last.lastpost ?? last.dateline}';
+      }
+    }
+    _loading = _threads.isEmpty;
     _load(refresh: true);
   }
 
   Future<void> _load({bool refresh = false}) async {
     if (refresh) {
       setState(() {
-        _loading = true;
+        _updating = true;
+        _loading = _threads.isEmpty;
         _error = null;
         _cursor = '';
         _beforeTid = 0;
-        _threads = [];
       });
     } else {
       setState(() => _loadingMore = true);
@@ -81,13 +93,16 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
           };
         }
         _loading = false;
+        _updating = false;
         _loadingMore = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        // 有缓存主题时保留列表，仅在没有可展示数据时显示整页错误。
+        if (_threads.isEmpty) _error = '$e';
         _loading = false;
+        _updating = false;
         _loadingMore = false;
       });
     }
@@ -143,108 +158,115 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
               label: const Text('发帖'),
             )
           : null,
-      body: _loading
-          ? const LoadingView()
-          : _error != null
-              ? ErrorView(message: _error!, onRetry: () => _load(refresh: true))
-              : RefreshIndicator(
-                  onRefresh: () => _load(refresh: true),
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: (n) {
-                      if (n.metrics.pixels >= n.metrics.maxScrollExtent - 120 &&
-                          _hasMore &&
-                          !_loadingMore) {
-                        _load();
-                      }
-                      return false;
-                    },
-                    child: ListView(
-                      children: [
-                        if (forum != null) _forumHeader(forum, scheme),
-                        if (forum != null && forum.types.isNotEmpty)
-                          SizedBox(
-                            height: 44,
-                            child: ListView(
-                              scrollDirection: Axis.horizontal,
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              children: [
-                                _FilterChip(
-                                  label: '全部',
-                                  selected: _typeid == 0 && _digest == 0,
-                                  onTap: () {
-                                    setState(() {
-                                      _typeid = 0;
-                                      _digest = 0;
-                                    });
-                                    _load(refresh: true);
-                                  },
+      body: Column(
+        children: [
+          if (_updating) const DataUpdatingBanner(),
+          Expanded(
+            child: _loading
+                ? const LoadingView()
+                : _error != null
+                    ? ErrorView(message: _error!, onRetry: () => _load(refresh: true))
+                    : RefreshIndicator(
+                        onRefresh: () => _load(refresh: true),
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: (n) {
+                            if (n.metrics.pixels >= n.metrics.maxScrollExtent - 120 &&
+                                _hasMore &&
+                                !_loadingMore) {
+                              _load();
+                            }
+                            return false;
+                          },
+                          child: ListView(
+                            children: [
+                              if (forum != null) _forumHeader(forum, scheme),
+                              if (forum != null && forum.types.isNotEmpty)
+                                SizedBox(
+                                  height: 44,
+                                  child: ListView(
+                                    scrollDirection: Axis.horizontal,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    children: [
+                                      _FilterChip(
+                                        label: '全部',
+                                        selected: _typeid == 0 && _digest == 0,
+                                        onTap: () {
+                                          setState(() {
+                                            _typeid = 0;
+                                            _digest = 0;
+                                          });
+                                          _load(refresh: true);
+                                        },
+                                      ),
+                                      ...forum.types.map((t) => _FilterChip(
+                                            label: t.name,
+                                            selected: _typeid == t.id,
+                                            onTap: () {
+                                              setState(() {
+                                                _typeid = t.id;
+                                                _digest = 0;
+                                              });
+                                              _load(refresh: true);
+                                            },
+                                          )),
+                                      _FilterChip(
+                                        label: '精华',
+                                        selected: _digest == 1,
+                                        onTap: () {
+                                          setState(() {
+                                            _typeid = 0;
+                                            _digest = _digest == 1 ? 0 : 1;
+                                          });
+                                          _load(refresh: true);
+                                        },
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                ...forum.types.map((t) => _FilterChip(
-                                      label: t.name,
-                                      selected: _typeid == t.id,
-                                      onTap: () {
-                                        setState(() {
-                                          _typeid = t.id;
-                                          _digest = 0;
-                                        });
-                                        _load(refresh: true);
-                                      },
-                                    )),
-                                _FilterChip(
-                                  label: '精华',
-                                  selected: _digest == 1,
-                                  onTap: () {
-                                    setState(() {
-                                      _typeid = 0;
-                                      _digest = _digest == 1 ? 0 : 1;
-                                    });
-                                    _load(refresh: true);
-                                  },
+                              if (forum != null && forum.subforums.isNotEmpty)
+                                SizedBox(
+                                  height: 46,
+                                  child: ListView(
+                                    scrollDirection: Axis.horizontal,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    children: forum.subforums
+                                        .where((sub) => sub.canAccess)
+                                        .map((sub) => Padding(
+                                              padding: const EdgeInsets.only(right: 8),
+                                              child: ActionChip(
+                                                label: Text(sub.name),
+                                                onPressed: () =>
+                                                    context.push('/forum/${sub.fid}'),
+                                              ),
+                                            ))
+                                        .toList(),
+                                  ),
                                 ),
-                              ],
-                            ),
+                              if (_threads.isEmpty)
+                                const EmptyState(message: '该版块暂无主题')
+                              else
+                                ..._threads.map((t) => ThreadTile(thread: t)),
+                              if (_loadingMore)
+                                const Padding(
+                                  padding: EdgeInsets.all(16),
+                                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                                )
+                              else if (!_hasMore && _threads.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.all(18),
+                                  child: Center(
+                                    child: Text('没有更多了',
+                                        style: TextStyle(
+                                            fontSize: 12, color: scheme.onSurfaceVariant)),
+                                  ),
+                                ),
+                            ],
                           ),
-                        if (forum != null && forum.subforums.isNotEmpty)
-                          SizedBox(
-                            height: 46,
-                            child: ListView(
-                              scrollDirection: Axis.horizontal,
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              children: forum.subforums
-                                  .where((sub) => sub.canAccess)
-                                  .map((sub) => Padding(
-                                        padding: const EdgeInsets.only(right: 8),
-                                        child: ActionChip(
-                                          label: Text(sub.name),
-                                          onPressed: () =>
-                                              context.push('/forum/${sub.fid}'),
-                                        ),
-                                      ))
-                                  .toList(),
-                            ),
-                          ),
-                        if (_threads.isEmpty)
-                          const EmptyState(message: '该版块暂无主题')
-                        else
-                          ..._threads.map((t) => ThreadTile(thread: t)),
-                        if (_loadingMore)
-                          const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                          )
-                        else if (!_hasMore && _threads.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.all(18),
-                            child: Center(
-                              child: Text('没有更多了',
-                                  style: TextStyle(
-                                      fontSize: 12, color: scheme.onSurfaceVariant)),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
+                        ),
+                      ),
+          ),
+        ],
+      ),
     );
   }
 

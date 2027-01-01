@@ -43,8 +43,7 @@ class SiteNotifier extends Notifier<SiteState> {
     final cachedTheme = Utils.instance.readMeta('theme_mode', (raw) => '$raw');
     Future.microtask(() async {
       await _loadTheme();
-      await loadSite();
-      await refreshUnread();
+      await Future.wait([loadSite(), refreshUnread()]);
     });
     return SiteState(
       info: cachedSite ?? const SiteInfo(),
