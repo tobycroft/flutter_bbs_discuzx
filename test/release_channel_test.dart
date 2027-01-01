@@ -6,7 +6,7 @@ void main() {
   test('发布渠道决定更新清单来源', () {
     final expected = const String.fromEnvironment(
       'BBS_RELEASE_CHANNEL',
-      defaultValue: 'preview',
+      defaultValue: 'stable',
     );
     expect(ApiConfig.releaseChannel, expected);
     expect(ApiConfig.isStable, expected == 'stable');

@@ -11,16 +11,17 @@ class ApiConfig {
   /// 手机端登录渠道：与电脑端（web）各自独立维护单管理员在线。
   static const String loginChannel = 'mobile';
 
-  /// 发布渠道：stable（正式版）/ preview（测试版），由构建流程编译期注入。
+  /// 发布渠道：stable（正式版）/ preview（线下测试版），由构建流程编译期注入。
+  /// 线上 CI 固定 stable；线下调试可用 --dart-define=BBS_RELEASE_CHANNEL=preview 切换。
   static const String releaseChannel = String.fromEnvironment(
     'BBS_RELEASE_CHANNEL',
-    defaultValue: 'preview',
+    defaultValue: 'stable',
   );
 
   static const bool isStable = releaseChannel == 'stable';
 
   /// 自动更新清单：正式版读 GitHub latest release，
-  /// 测试版读固定 preview-latest release，两渠道互不串包。
+  /// 线下测试版读固定 preview-latest release，两渠道互不串包。
   /// 本地联调可用 --dart-define=BBS_UPDATE_MANIFEST_URL 覆盖。
   static const String updateManifestUrl = String.fromEnvironment(
     'BBS_UPDATE_MANIFEST_URL',
