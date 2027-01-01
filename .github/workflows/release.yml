@@ -5,7 +5,9 @@ name: Build Release
 #   并同步刷新固定 tag preview-latest，供测试版客户端按固定地址检查更新。
 # - workflow_dispatch(stable)：手动打正式版 release（latest），使用正式版签名。
 # 正式版与测试版分包名、分签名，可同机共存；客户端按渠道读取各自更新清单。
-# 版本号：默认取最近一次发布的 X.Y.Z 自动 +0.0.1；手动触发 stable 时填 version_name 可覆盖。
+# 版本号：双渠道共用一条持续递增的 X.Y.Z 序列。基线取全渠道已发布版本号的最大值
+#   （含 preview tag 与 preview-latest/version.json，回退 pubspec.yaml）；
+#   preview 自动 +0.0.1，stable 不递增、直接复用当前最终版本号。
 
 on:
   push:
@@ -14,6 +16,7 @@ on:
     paths-ignore:
       - '**.md'
       - '.github/workflows/dependency-auto-merge.yml'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       channel:
@@ -25,7 +28,7 @@ on:
           - preview
           - stable
       version_name:
-        description: '手动指定版本号（仅 stable 生效，如 0.1.0；留空则自动在最近发布版本上 +0.0.1）'
+        description: '手动指定正式版版本号（仅 stable 生效，须 >= 当前已发布最大版本；留空则复用当前最终版本号）'
         required: false
         default: ''
 
@@ -88,33 +91,76 @@ jobs:
           INPUT_VERSION: ${{ inputs.version_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           BUILD_NUMBER=$(date +%s)
           BASE_VERSION=$(sed -n 's/^version: \([0-9.]*\).*/\1/p' pubspec.yaml)
-          # 以最近一次发布的 X.Y.Z 为基线，默认自动 patch +1（0.0.1）
-          TAGS=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+          RELEASES_JSON="$RUNNER_TEMP/releases.json"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            | jq -r '.[].tag_name')
-          PUBLISHED=$(echo "$TAGS" | sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | head -n 1)
-          LATEST="${PUBLISHED:-$BASE_VERSION}"
+            > "$RELEASES_JSON"
+          TAGS=$(jq -r '.[].tag_name' "$RELEASES_JSON")
+
+          # 兼容历史 preview tag（preview-v<时间戳> 不含版本号）：从 preview-latest 的 version.json 读取。
+          PREVIEW_ASSET_URL=$(jq -r '.[] | select(.tag_name == "preview-latest") | .assets[]? | select(.name == "version.json") | .url' "$RELEASES_JSON" | head -n1)
+          PREVIEW_LATEST_VERSION=""
+          if [ -n "$PREVIEW_ASSET_URL" ]; then
+            PREVIEW_LATEST_VERSION=$(curl -fsSL \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/octet-stream" \
+              "$PREVIEW_ASSET_URL" \
+              | jq -r '.version_name // empty' \
+              | sed -nE 's/^([0-9]+\.[0-9]+\.[0-9]+)$/\1/p')
+          fi
+
+          # 汇总全渠道已发布版本号，按数值取最大值（不按发布时间、不按字典序）。
+          {
+            echo "$TAGS" | sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/\1/p'
+            echo "$TAGS" | sed -nE 's/^preview-v([0-9]+\.[0-9]+\.[0-9]+)-[0-9]+$/\1/p'
+            [ -n "$PREVIEW_LATEST_VERSION" ] && echo "$PREVIEW_LATEST_VERSION"
+            echo "$BASE_VERSION"
+          } | sort -t. -k1,1n -k2,2n -k3,3n > "$RUNNER_TEMP/versions.txt"
+          LATEST=$(tail -n1 "$RUNNER_TEMP/versions.txt")
+          if ! [[ "$LATEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::无法确定版本号基线：$LATEST"
+            exit 1
+          fi
           IFS=. read -r MAJOR MINOR PATCH <<< "$LATEST"
-          AUTO_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+          NEXT_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+
+          version_ge() {
+            IFS=. read -r a1 a2 a3 <<< "$1"
+            IFS=. read -r b1 b2 b3 <<< "$2"
+            if [ "$a1" -ne "$b1" ]; then [ "$a1" -gt "$b1" ]; return; fi
+            if [ "$a2" -ne "$b2" ]; then [ "$a2" -gt "$b2" ]; return; fi
+            [ "$a3" -ge "$b3" ]
+          }
+
           MANUAL_VERSION=$(echo "$INPUT_VERSION" | tr -d '[:space:]')
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CHANNEL" = "stable" ]; then
             CHANNEL=stable
+            # 正式版不额外递增：直接复用当前最终版本号（即最近一次测试版的版本号）。
+            VERSION_NAME="$LATEST"
             if [ -n "$MANUAL_VERSION" ]; then
+              if ! [[ "$MANUAL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::手动版本号格式须为 X.Y.Z：$MANUAL_VERSION"
+                exit 1
+              fi
+              if ! version_ge "$MANUAL_VERSION" "$LATEST"; then
+                echo "::error::手动版本号 ${MANUAL_VERSION} 低于当前最大版本 ${LATEST}，会造成新 APP 版本号变旧"
+                exit 1
+              fi
               VERSION_NAME="$MANUAL_VERSION"
-            else
-              VERSION_NAME="$AUTO_VERSION"
-              while echo "$TAGS" | grep -qx "v$VERSION_NAME"; do
-                IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION_NAME"
-                VERSION_NAME="${MAJOR}.${MINOR}.$((PATCH + 1))"
-              done
             fi
             TAG="v${VERSION_NAME}"
+            if echo "$TAGS" | grep -qx "v$VERSION_NAME"; then
+              echo "::error::正式版 tag v$VERSION_NAME 已存在，为避免覆盖旧 Release 请递增后重试"
+              exit 1
+            fi
           else
             CHANNEL=preview
-            VERSION_NAME="$AUTO_VERSION"
-            TAG="preview-v$(date +%Y%m%d%H%M%S)"
+            VERSION_NAME="$NEXT_VERSION"
+            # tag 内嵌版本号，后续一次 API 调用即可汇总全渠道版本；仍刷新固定 preview-latest。
+            TAG="preview-v${VERSION_NAME}-$(date +%Y%m%d%H%M%S)"
           fi
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
