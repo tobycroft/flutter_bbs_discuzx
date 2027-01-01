@@ -8,6 +8,7 @@ import 'config/theme.dart';
 import 'data/repositories.dart';
 import 'router/app_router.dart';
 import 'state/auth_controller.dart';
+import 'state/notification_stream.dart';
 import 'state/site_controller.dart';
 import 'state/update_controller.dart';
 import 'ui/widgets/update_dialog.dart';
@@ -56,6 +57,8 @@ class _BbsAppState extends ConsumerState<BbsApp> {
       }
     });
 
+    // 常驻监听登录态并维护通知 SSE 长连接。
+    ref.watch(notificationStreamProvider);
     final site = ref.watch(siteProvider);
     final auth = ref.watch(authProvider);
 

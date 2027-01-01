@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/format.dart';
 import '../core/utils.dart';
 import '../data/models.dart';
 import '../data/repositories.dart';
@@ -40,6 +41,7 @@ class SiteState {
   final double contentFontSize;
   final bool oledOptimized;
   final int unreadNotify;
+  final int notificationVersion;
 
   const SiteState({
     this.info = const SiteInfo(),
@@ -47,6 +49,7 @@ class SiteState {
     this.contentFontSize = defaultContentFontSize,
     this.oledOptimized = false,
     this.unreadNotify = 0,
+    this.notificationVersion = 0,
   });
 
   SiteState copyWith({
@@ -55,6 +58,7 @@ class SiteState {
     double? contentFontSize,
     bool? oledOptimized,
     int? unreadNotify,
+    int? notificationVersion,
   }) =>
       SiteState(
         info: info ?? this.info,
@@ -62,6 +66,7 @@ class SiteState {
         contentFontSize: contentFontSize ?? this.contentFontSize,
         oledOptimized: oledOptimized ?? this.oledOptimized,
         unreadNotify: unreadNotify ?? this.unreadNotify,
+        notificationVersion: notificationVersion ?? this.notificationVersion,
       );
 }
 
@@ -85,6 +90,7 @@ class SiteNotifier extends Notifier<SiteState> {
     );
     Future.microtask(() async {
       await _loadPreferences();
+      if (!ref.mounted) return;
       await Future.wait([loadSite(), refreshUnread()]);
     });
     return SiteState(
@@ -108,6 +114,7 @@ class SiteNotifier extends Notifier<SiteState> {
       final rawSize = prefs.getDouble(_contentFontSizeKey) ??
           contentFontSizeFromRaw(prefs.getString(_contentFontSizeKey));
       final rawOled = prefs.getBool(_oledKey) ?? false;
+      if (!ref.mounted) return;
       // 先恢复状态，不等待缓存写入；避免磁盘或平台通道延迟影响字号与 OLED 生效。
       state = state.copyWith(
         themeMode: themeFromRaw(rawTheme),
@@ -173,7 +180,9 @@ class SiteNotifier extends Notifier<SiteState> {
 
   Future<void> loadSite() async {
     try {
-      state = state.copyWith(info: await _repo.site());
+      final info = await _repo.site();
+      if (!ref.mounted) return;
+      state = state.copyWith(info: info);
     } catch (_) {
       // 保留默认站点名
     }
@@ -181,9 +190,24 @@ class SiteNotifier extends Notifier<SiteState> {
 
   Future<void> refreshUnread() async {
     try {
-      state = state.copyWith(unreadNotify: await _repo.notifyUnread());
+      final count = await _repo.notifyUnread();
+      if (!ref.mounted) return;
+      state = state.copyWith(unreadNotify: count);
     } catch (_) {
+      if (!ref.mounted) return;
       state = state.copyWith(unreadNotify: 0);
+    }
+  }
+
+  /// 处理 SSE 推送的 ready / unread / notification 事件。
+  void onNotificationEvent(String event, Map<String, dynamic> data) {
+    if (event == 'ready' || event == 'unread') {
+      state = state.copyWith(unreadNotify: asInt(data['count']));
+    } else if (event == 'notification') {
+      state = state.copyWith(
+        unreadNotify: asInt(data['unread'], state.unreadNotify + 1),
+        notificationVersion: state.notificationVersion + 1,
+      );
     }
   }
 }

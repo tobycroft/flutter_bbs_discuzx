@@ -67,6 +67,8 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // SSE 推送新通知时自动刷新列表，无需手动下拉。
+    ref.listen(siteProvider.select((s) => s.notificationVersion), (_, _) => _load());
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
