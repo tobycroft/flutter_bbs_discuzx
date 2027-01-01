@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2B7CFF"/>
+      <stop offset="100%" stop-color="#133FA3"/>
+    </linearGradient>
+    <clipPath id="squircle"><rect width="1024" height="1024" rx="225"/></clipPath>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <text x="512" y="504" text-anchor="middle" dominant-baseline="central"
+          font-family="'Arial Black', 'Helvetica Neue', sans-serif" font-weight="900"
+          font-size="300" letter-spacing="-4" fill="#FFFFFF">STB</text>
+    <circle cx="887" cy="420" r="27" fill="#4DE3D0"/>
+  </g>
+</svg>
