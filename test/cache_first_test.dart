@@ -356,4 +356,35 @@ void main() {
     expect(AppRepository.cachedDashboardHot().single.title, '热门主题');
     expect(AppRepository.cachedForumThreads(3)?.list.single.title, '版块主题');
   });
+
+  test('冷启动重新载入数组型元数据缓存（版块树/轮播/看板列表）', () async {
+    await Utils.instance.writeMeta('forum_tree', [
+      {
+        'id': 1,
+        'name': '分类',
+        'forums': [
+          {
+            'fid': 2,
+            'name': '版块',
+            'can_access': true,
+            'access_state': 'ok',
+          },
+        ],
+      },
+    ]);
+    await Utils.instance.writeMeta('banners', [
+      {'tid': 1, 'title': '轮播', 'url': ''},
+    ]);
+    await Utils.instance.writeMeta('dashboard_threads', [
+      {'tid': 3, 'title': '最新主题'},
+    ]);
+
+    // 模拟冷启动：清空内存元数据后从磁盘预加载。
+    Utils.instance.clearMeta();
+    await Utils.instance.init(rootOverride: tempCache);
+
+    expect(AppRepository.cachedTree().single.forums.single.name, '版块');
+    expect(AppRepository.cachedDashboardImages().single.title, '轮播');
+    expect(AppRepository.cachedDashboardThreads().single.title, '最新主题');
+  });
 }

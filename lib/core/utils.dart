@@ -64,7 +64,8 @@ class Utils {
       if (entity is File && entity.path.endsWith('.json')) {
         try {
           final decoded = jsonDecode(await entity.readAsString());
-          if (decoded is Map<String, dynamic>) {
+          // 元数据既可能是对象（站点信息、分页），也可能是数组（版块树、看板列表）。
+          if (decoded is Map<String, dynamic> || decoded is List<dynamic>) {
             _meta[entity.path.split(Platform.pathSeparator).last
                 .replaceFirst('.json', '')] = decoded;
           }
