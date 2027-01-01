@@ -13,7 +13,10 @@ import '../widgets/forum_tile.dart';
 /// 后端平铺返回的子版块会先归并成层级，通过二级菜单逐步进入；
 /// 长按任意版块即可加入/移出本地收藏。
 class ForumDirectoryScreen extends ConsumerStatefulWidget {
-  const ForumDirectoryScreen({super.key});
+  const ForumDirectoryScreen({super.key, this.initialTab = 0});
+
+  /// 0 = 版块，1 = 我的收藏
+  final int initialTab;
 
   @override
   ConsumerState<ForumDirectoryScreen> createState() => _ForumDirectoryScreenState();
@@ -34,6 +37,7 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     super.initState();
     _repo = ref.read(repositoryProvider);
     _tabs = TabController(length: 2, vsync: this);
+    if (widget.initialTab == 1) _tabs.index = 1;
     _loading = _groups.isEmpty;
     _load(silent: !_loading);
   }

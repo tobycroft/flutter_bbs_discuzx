@@ -380,6 +380,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
+      await tester.ensureVisible(find.text('清空缓存'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('清空缓存'));
       await tester.pump();
       expect(find.text('确认'), findsNothing);

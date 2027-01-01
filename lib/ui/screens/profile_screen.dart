@@ -7,6 +7,7 @@ import '../../core/utils.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
+import '../../state/favorite_forums.dart';
 import '../../state/site_controller.dart';
 import '../../state/update_controller.dart';
 import '../widgets/common.dart';
@@ -25,35 +26,21 @@ class ProfileScreen extends ConsumerStatefulWidget {
 class _ProfileScreenState extends ConsumerState<ProfileScreen>
     with SingleTickerProviderStateMixin {
   late final AppRepository _repo;
-  late final TabController _tabs;
   List<ThreadRow> _threads = AppRepository.cachedMyThreads();
   List<ThreadRow> _replies = AppRepository.cachedMyReplies();
   List<ThreadRow> _favorites = AppRepository.cachedMyFavorites();
+  List<ThreadRow> _likes = AppRepository.cachedMyLikes();
   List<ThreadRow> _history = AppRepository.cachedHistory();
-  bool _loading = false;
   bool _updating = false;
   String _cacheSummary = '';
   bool _clearing = false;
-
-  bool get _hasCachedContent =>
-      _threads.isNotEmpty ||
-      _replies.isNotEmpty ||
-      _favorites.isNotEmpty ||
-      _history.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
     _repo = ref.read(repositoryProvider);
-    _tabs = TabController(length: 4, vsync: this);
     _refreshCacheStats();
     if (ref.read(authProvider).isLogin) _load();
-  }
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
   }
 
   Future<void> _refreshCacheStats() async {
@@ -64,15 +51,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   }
 
   Future<void> _load() async {
-    setState(() {
-      _updating = true;
-      _loading = !_hasCachedContent;
-    });
+    setState(() => _updating = true);
     try {
       final results = await Future.wait([
         _repo.myThreads(),
         _repo.myReplies(),
         _repo.myFavorites(),
+        _repo.myLikes(),
         _repo.history(),
       ]);
       if (!mounted) return;
@@ -80,16 +65,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         _threads = results[0];
         _replies = results[1];
         _favorites = results[2];
-        _history = results[3];
-        _loading = false;
+        _likes = results[3];
+        _history = results[4];
         _updating = false;
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _updating = false;
-      });
+      setState(() => _updating = false);
     }
   }
 
@@ -116,6 +98,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         _threads = const [];
         _replies = const [];
         _favorites = const [];
+        _likes = const [];
         _history = const [];
       });
       await _load();
@@ -168,6 +151,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
           _threads = const [];
           _replies = const [];
           _favorites = const [];
+          _likes = const [];
           _history = const [];
         });
       }
@@ -202,6 +186,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                 ],
               ),
             ),
+            _guestFavoriteEntry(ref.watch(favoriteForumsProvider).length),
             Card(
               margin: const EdgeInsets.symmetric(horizontal: 14),
               child: Column(
@@ -365,6 +350,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                 ),
               ),
             ),
+            _myContentCard(scheme),
             Card(
               margin: const EdgeInsets.symmetric(horizontal: 14),
               child: Column(
@@ -383,43 +369,104 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
               ),
             ),
             if (_updating) const DataUpdatingBanner(),
-            TabBar(
-              controller: _tabs,
-              labelStyle: const TextStyle(fontSize: 12),
-              tabs: const [
-                Tab(text: '主题'),
-                Tab(text: '回复'),
-                Tab(text: '收藏'),
-                Tab(text: '足迹'),
-              ],
-            ),
-            SizedBox(
-              height: 460,
-              child: _loading
-                  ? const LoadingView()
-                  : TabBarView(
-                      controller: _tabs,
-                      children: [
-                        _threadList(_threads),
-                        _threadList(_replies),
-                        _threadList(_favorites),
-                        _threadList(_history),
-                      ],
-                    ),
-            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _threadList(List<ThreadRow> list) => list.isEmpty
-      ? const EmptyState(message: '暂无记录')
-      : ListView.separated(
-          itemCount: list.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (_, i) => ThreadTile(thread: list[i]),
-        );
+  /// 未登录态也能查看本地收藏的版块。
+  Widget _guestFavoriteEntry(int count) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+        child: Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            dense: true,
+            leading: const Icon(Icons.star_outline_rounded),
+            title: const Text('我的收藏'),
+            subtitle: const Text('收藏的版块（保存在本机）'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (count > 0)
+                  Text('$count', style: const TextStyle(fontSize: 12)),
+                const Icon(Icons.chevron_right_rounded),
+              ],
+            ),
+            onTap: () => context.go('/forums?tab=favorites'),
+          ),
+        ),
+      );
+
+  /// 「我的」内容入口：收藏、点赞、足迹、主题、回复。
+  Widget _myContentCard(ColorScheme scheme) {
+    final favoriteForums = ref.watch(favoriteForumsProvider);
+    final entries = <(String, IconData, int, String)>[
+      ('我的收藏', Icons.star_rounded, favoriteForums.length, '/forums?tab=favorites'),
+      ('收藏帖子', Icons.bookmark_border_rounded, _favorites.length, '/me/list/favorites'),
+      ('我的点赞', Icons.thumb_up_alt_outlined, _likes.length, '/me/list/likes'),
+      ('浏览足迹', Icons.history_rounded, _history.length, '/me/list/history'),
+      ('我的主题', Icons.article_outlined, _threads.length, '/me/list/threads'),
+      ('我的回复', Icons.chat_bubble_outline_rounded, _replies.length, '/me/list/replies'),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Text('我的内容',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+              ),
+              GridView.count(
+                crossAxisCount: 3,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                childAspectRatio: 0.95,
+                children: [
+                  for (final e in entries)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => context.go(e.$4),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          CircleAvatar(
+                            radius: 20,
+                            backgroundColor: scheme.primaryContainer,
+                            child: Icon(e.$2, size: 20, color: scheme.primary),
+                          ),
+                          const SizedBox(height: 7),
+                          Text(e.$1,
+                              style: const TextStyle(
+                                  fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 2),
+                          Text('${e.$3 > 0 ? e.$3 : '—'}',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: e.$3 > 0
+                                      ? scheme.onSurfaceVariant
+                                      : scheme.outline)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _RoleBadge extends StatelessWidget {

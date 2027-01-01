@@ -503,6 +503,9 @@ class AppRepository {
   static List<ThreadRow> cachedMyFavorites() =>
       cached(myListKey('favorites'), _decodeThreadRows) ?? const [];
 
+  static List<ThreadRow> cachedMyLikes() =>
+      cached(myListKey('likes'), _decodeThreadRows) ?? const [];
+
   static List<ThreadRow> cachedHistory() =>
       cached(myListKey('history'), _decodeThreadRows) ?? const [];
 
@@ -543,6 +546,9 @@ class AppRepository {
 
   Future<List<ThreadRow>> myFavorites() async =>
       _decodeThreadRows(await _cachedGet(myListKey('favorites'), '/user/favorites'));
+
+  Future<List<ThreadRow>> myLikes() async =>
+      _decodeThreadRows(await _cachedGet(myListKey('likes'), '/user/likes'));
 
   Future<List<ThreadRow>> history() async =>
       _decodeThreadRows(await _cachedGet(myListKey('history'), '/user/history'));

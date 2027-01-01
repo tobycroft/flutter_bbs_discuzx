@@ -11,6 +11,7 @@ import '../ui/screens/forum_submenu_screen.dart';
 import '../ui/screens/guestbook_screen.dart';
 import '../ui/screens/home_screen.dart';
 import '../ui/screens/login_screen.dart';
+import '../ui/screens/my_list_screen.dart';
 import '../ui/screens/moderation_screen.dart';
 import '../ui/screens/notifications_screen.dart';
 import '../ui/screens/post_thread_screen.dart';
@@ -47,7 +48,8 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
     }
     // /me 允许游客进入（未登录时显示登录入口与代理设置）。
     const authRoutes = {'/notifications', '/post'};
-    if (authRoutes.contains(location) && !current.isLogin) {
+    if ((authRoutes.contains(location) || location.startsWith('/me/list/')) &&
+        !current.isLogin) {
       return '/login?redirect=${Uri.encodeComponent(state.uri.toString())}';
     }
     return null;
@@ -62,7 +64,12 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
         builder: (context, state, child) => AppScaffold(child: child),
         routes: [
           GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
-          GoRoute(path: '/forums', builder: (_, _) => const ForumDirectoryScreen()),
+          GoRoute(
+            path: '/forums',
+            builder: (_, state) => ForumDirectoryScreen(
+              initialTab: state.uri.queryParameters['tab'] == 'favorites' ? 1 : 0,
+            ),
+          ),
           GoRoute(
             path: '/forums/submenu',
             builder: (_, state) =>
@@ -78,6 +85,12 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
           ),
           GoRoute(path: '/notifications', builder: (_, _) => const NotificationsScreen()),
           GoRoute(path: '/me', builder: (_, _) => const ProfileScreen()),
+          GoRoute(
+            path: '/me/list/:kind',
+            builder: (_, state) => MyListScreen(
+              kind: state.pathParameters['kind'] ?? '',
+            ),
+          ),
           GoRoute(path: '/admin', builder: (_, _) => const AdminScreen()),
           GoRoute(path: '/moderation', builder: (_, _) => const ModerationScreen()),
           GoRoute(path: '/guestbook', builder: (_, _) => const GuestbookScreen()),
