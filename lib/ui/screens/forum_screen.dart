@@ -35,6 +35,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
   void initState() {
     super.initState();
     _repo = ref.read(repositoryProvider);
+    _forum = AppRepository.cachedForum(widget.fid);
     _load(refresh: true);
   }
 

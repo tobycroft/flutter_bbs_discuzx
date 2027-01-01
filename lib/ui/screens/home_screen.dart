@@ -34,7 +34,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final PageController _page = PageController(viewportFraction: 0.92);
   Timer? _autoPlay;
 
-  List<BannerItem> _banners = [];
+  List<BannerItem> _banners = AppRepository.cachedDashboardImages();
   List<ThreadRow> _threads = [];
   int _bannerIndex = 0;
   bool _bannerDragging = false;
@@ -109,7 +109,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      _loading = _banners.isEmpty && _threads.isEmpty;
       _error = null;
       _loadMoreError = null;
     });
@@ -151,7 +151,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        if (_banners.isEmpty && _threads.isEmpty) _error = '$e';
         _loading = false;
       });
     }

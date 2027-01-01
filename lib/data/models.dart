@@ -30,6 +30,8 @@ class SiteInfo {
       raw: m,
     );
   }
+
+  Map<String, dynamic> toJson() => raw;
 }
 
 class ForumStats {
@@ -220,6 +222,30 @@ List<ForumGroup> visibleForumGroups(List<ForumGroup> groups) => groups
     )
     .where((g) => g.forums.isNotEmpty)
     .toList();
+
+List<ForumGroup> forumGroupsFromJson(dynamic raw) => asList(raw).asMap().entries
+    .map((e) => ForumGroup.fromJson(e.value, e.key))
+    .toList();
+
+/// 在缓存的版块树中按 fid 查找版块（含子版块）。
+Forum? findForumInGroups(List<ForumGroup> groups, int fid) {
+  Forum? walk(Forum f) {
+    if (f.fid == fid) return f;
+    for (final sub in f.subforums) {
+      final hit = walk(sub);
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
+  for (final group in groups) {
+    for (final forum in group.forums) {
+      final hit = walk(forum);
+      if (hit != null) return hit;
+    }
+  }
+  return null;
+}
 
 /// 首页轮播图：来自 /forum/dashboard/images，点击跳转到对应主题。
 class BannerItem {

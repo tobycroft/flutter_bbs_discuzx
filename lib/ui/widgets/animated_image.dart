@@ -3,13 +3,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+
+import '../../core/utils.dart';
 
 /// 支持动画 GIF / WebP / APNG 的图片组件。
 ///
 /// 直接用 dart:ui 的 Codec 逐帧解码并按帧时长驱动重绘，
 /// 避免 Image.memory / CachedNetworkImage 在部分场景下只显示首帧的问题。
-/// 网络图片复用 [defaultCacheManager] 的磁盘缓存，与原有加载链路共用缓存目录。
+/// 网络图片统一走 [Utils]，按 AOSS 文件唯一 ID 缓存到 APP 私有目录。
 class AnimatedImage extends StatefulWidget {
   const AnimatedImage({
     super.key,
@@ -21,7 +22,6 @@ class AnimatedImage extends StatefulWidget {
     this.alignment = Alignment.center,
     this.placeholder,
     this.errorBuilder,
-    this.cacheManager,
   }) : assert(url != null || bytes != null, 'url 或 bytes 必须提供一个');
 
   final String? url;
@@ -32,7 +32,6 @@ class AnimatedImage extends StatefulWidget {
   final Alignment alignment;
   final Widget Function(BuildContext)? placeholder;
   final Widget Function(BuildContext, Object)? errorBuilder;
-  final BaseCacheManager? cacheManager;
 
   @override
   State<AnimatedImage> createState() => _AnimatedImageState();
@@ -83,13 +82,7 @@ class _AnimatedImageState extends State<AnimatedImage> {
     final url = widget.url;
     if (data == null && url != null) {
       try {
-        final manager = widget.cacheManager ?? DefaultCacheManager();
-        FileInfo? fileInfo;
-        await for (final event in manager.getFileStream(url)) {
-          if (event is FileInfo) fileInfo = event;
-        }
-        if (fileInfo == null) throw StateError('无法加载图片: $url');
-        data = await fileInfo.file.readAsBytes();
+        data = await Utils.instance.load(url);
       } catch (e) {
         if (!mounted) return;
         setState(() => _error = e);

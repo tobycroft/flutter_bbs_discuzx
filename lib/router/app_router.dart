@@ -41,7 +41,8 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
       if (location.startsWith('/moderation') && !current.canModerate) return '/';
       return null;
     }
-    const authRoutes = {'/notifications', '/me', '/post'};
+    // /me 允许游客进入（未登录时显示登录入口与代理设置）。
+    const authRoutes = {'/notifications', '/post'};
     if (authRoutes.contains(location) && !current.isLogin) {
       return '/login?redirect=${Uri.encodeComponent(state.uri.toString())}';
     }

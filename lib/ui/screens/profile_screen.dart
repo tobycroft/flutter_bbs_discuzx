@@ -10,6 +10,7 @@ import '../../state/site_controller.dart';
 import '../../state/update_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/display_mode.dart';
+import '../widgets/proxy_settings_card.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -85,30 +86,40 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
+    ref.listen(authProvider, (previous, next) {
+      if (previous?.isLogin != next.isLogin && next.isLogin) _load();
+    });
     if (!auth.isLogin) {
+      final scheme = Theme.of(context).colorScheme;
       return Scaffold(
         appBar: AppBar(title: const Text('我的')),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.account_circle_outlined,
-                    size: 64, color: Theme.of(context).colorScheme.outline),
-                const SizedBox(height: 16),
-                Text('登录后查看个人资料、通知与管理入口',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyMedium),
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: () =>
-                      context.push('/login?redirect=${Uri.encodeComponent('/me')}'),
-                  child: const Text('登录 / 注册'),
-                ),
-              ],
+        body: ListView(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                children: [
+                  Icon(Icons.account_circle_outlined,
+                      size: 64, color: scheme.outline),
+                  const SizedBox(height: 16),
+                  Text('未登录',
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Text('登录后查看个人资料、通知与管理入口',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium),
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    onPressed: () => context
+                        .push('/login?redirect=${Uri.encodeComponent('/me')}'),
+                    child: const Text('登录'),
+                  ),
+                ],
+              ),
             ),
-          ),
+            const ProxySettingsCard(),
+          ],
         ),
       );
     }
@@ -250,6 +261,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                 ),
               ),
             ),
+            const ProxySettingsCard(),
             TabBar(
               controller: _tabs,
               labelStyle: const TextStyle(fontSize: 12),

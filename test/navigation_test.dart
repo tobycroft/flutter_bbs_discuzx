@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:bbs_discuzx/config/theme.dart';
 import 'package:bbs_discuzx/core/api_client.dart';
@@ -158,6 +159,7 @@ void main() {
   late ValueNotifier<int> tick;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     tick = ValueNotifier<int>(0);
     router = GoRouter(routes: const []);
   });
@@ -255,6 +257,25 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.text('新贴'), findsOneWidget);
+  });
+
+  testWidgets('游客可以直接进入我的页并配置 HTTP/SOCKS5 代理', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+
+    expect(router.routerDelegate.currentConfiguration.uri.toString(), '/me');
+    expect(find.text('未登录'), findsOneWidget);
+    expect(find.text('登录'), findsOneWidget);
+    expect(find.text('登录社区'), findsNothing);
+    expect(find.text('网络代理'), findsOneWidget);
+    expect(find.text('HTTP'), findsOneWidget);
+    expect(find.text('SOCKS5'), findsOneWidget);
+
+    // 开关打开但未填写地址时给出校验提示，而不是直接崩溃或跳登录页。
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('请填写有效的代理'), findsOneWidget);
   });
 
   test('safeRedirect 过滤站外与登录回环', () {

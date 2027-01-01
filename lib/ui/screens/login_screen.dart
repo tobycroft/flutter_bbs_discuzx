@@ -63,14 +63,13 @@ class LoginScreen extends ConsumerStatefulWidget {
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _username = TextEditingController();
   final _password = TextEditingController();
-  final _turnstile = TurnstileController();
+  String _turnstileToken = '';
   String? _error;
 
   @override
   void dispose() {
     _username.dispose();
     _password.dispose();
-    _turnstile.dispose();
     super.dispose();
   }
 
@@ -79,12 +78,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       showToast(context, '请填写用户名和密码', error: true);
       return;
     }
-    final token = _turnstile.current;
-    if (token.isEmpty) {
-      showToast(context, '请完成人机验证', error: true);
-      return;
-    }
     setState(() => _error = null);
+    // 只有点击登录按钮后才创建 Turnstile 挑战，不进入页面就加载。
+    final token = _turnstileToken.isNotEmpty
+        ? _turnstileToken
+        : await TurnstileChallenge.request(context);
+    if (!mounted || token == null || token.isEmpty) return;
+    _turnstileToken = token;
     try {
       await ref.read(authProvider.notifier).login(
             username: _username.text.trim(),
@@ -98,8 +98,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       context.go(redirect ?? '/');
     } catch (e) {
       if (!mounted) return;
+      _turnstileToken = '';
       setState(() => _error = '$e');
-      await _turnstile.reset();
     }
   }
 
@@ -147,10 +147,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                TurnstileWidget(controller: _turnstile),
-                const SizedBox(height: 6),
-                Text('请完成人机验证后登录',
-                    style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
                   Container(

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/api_config.dart';
 import '../core/api_client.dart';
 import '../core/format.dart';
+import '../core/utils.dart';
 import 'models.dart';
 
 final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
@@ -58,14 +59,34 @@ class AppRepository {
 
   // ---------------- 论坛 ----------------
 
-  Future<SiteInfo> site() async => SiteInfo.fromJson(await _api.get('/forum/site'));
+  /// 首帧同步读取缓存的社区名，避免每次进入都要等网络返回才显示。
+  static SiteInfo? cachedSite() =>
+      Utils.instance.readMeta('site_info', (raw) => SiteInfo.fromJson(raw));
+
+  static List<ForumGroup> cachedTree() =>
+      Utils.instance.readMeta('forum_tree', forumGroupsFromJson) ?? const [];
+
+  static List<BannerItem> cachedDashboardImages() =>
+      Utils.instance.readMeta('banners',
+          (raw) => asList(raw).map(BannerItem.fromJson).toList()) ??
+      const [];
+
+  static Forum? cachedForum(int fid) =>
+      Utils.instance.readMeta('forum_$fid', (raw) => Forum.fromJson(raw)) ??
+      findForumInGroups(cachedTree(), fid);
+
+  Future<SiteInfo> site() async {
+    final raw = await _api.get('/forum/site');
+    await Utils.instance.writeMeta('site_info', raw);
+    return SiteInfo.fromJson(raw);
+  }
+
   Future<ForumStats> stats() async => ForumStats.fromJson(await _api.get('/forum/stats'));
 
   Future<List<ForumGroup>> tree() async {
     final list = asList(await _api.get('/forum/tree'));
-    return list.asMap().entries
-        .map((e) => ForumGroup.fromJson(e.value, e.key))
-        .toList();
+    await Utils.instance.writeMeta('forum_tree', list);
+    return forumGroupsFromJson(list);
   }
 
   Future<List<ThreadRow>> dashboardThreads() async =>
@@ -77,10 +98,11 @@ class AppRepository {
   Future<List<ThreadRow>> dashboardHot() async =>
       asList(await _api.get('/forum/dashboard/hot')).map(ThreadRow.fromJson).toList();
 
-  Future<List<BannerItem>> dashboardImages() async =>
-      asList(await _api.get('/forum/dashboard/images'))
-          .map(BannerItem.fromJson)
-          .toList();
+  Future<List<BannerItem>> dashboardImages() async {
+    final list = asList(await _api.get('/forum/dashboard/images'));
+    await Utils.instance.writeMeta('banners', list);
+    return list.map(BannerItem.fromJson).toList();
+  }
 
   /// 全站新贴游标分页，供首页无限滚动加载。
   Future<ThreadPage> latestThreads({
@@ -100,8 +122,11 @@ class AppRepository {
     return raw.map((key, value) => MapEntry(asInt(key), asMap(value)));
   }
 
-  Future<Forum> forumDetail(int fid) async =>
-      Forum.fromJson(await _api.get('/forum/$fid'));
+  Future<Forum> forumDetail(int fid) async {
+    final raw = await _api.get('/forum/$fid');
+    await Utils.instance.writeMeta('forum_$fid', raw);
+    return Forum.fromJson(raw);
+  }
 
   Future<ThreadPage> forumThreads(
     int fid, {

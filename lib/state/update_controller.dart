@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
 import '../core/app_update.dart';
+import '../core/proxy_manager.dart';
 
 const _lastPromptKey = 'bbs_update_last_prompt_ms';
 const _skippedCodeKey = 'bbs_update_skipped_code';
@@ -77,12 +79,28 @@ final updateProvider = NotifierProvider<UpdateNotifier, UpdateState>(
 /// 应用自动更新：按发布渠道从对应 GitHub Release 的 version.json 检查版本，
 /// 下载 APK 并校验 SHA256 后调起系统安装器。
 class UpdateNotifier extends Notifier<UpdateState> {
+  UpdateNotifier() {
+    _dio.httpClientAdapter = _buildAdapter();
+    ProxyManager.instance.addListener((_) {
+      final current = _dio.httpClientAdapter;
+      if (current is IOHttpClientAdapter) {
+        _dio.httpClientAdapter = _buildAdapter();
+        current.close();
+      }
+    });
+  }
+
   final Dio _dio = Dio(BaseOptions(
     followRedirects: true,
     connectTimeout: const Duration(seconds: 15),
     receiveTimeout: const Duration(seconds: 60),
     sendTimeout: const Duration(seconds: 15),
   ));
+
+  static IOHttpClientAdapter _buildAdapter() =>
+      IOHttpClientAdapter(
+        createHttpClient: () => ProxyManager.instance.createHttpClient(),
+      );
 
   @override
   UpdateState build() {

@@ -91,3 +91,41 @@ class _TurnstileWidgetState extends State<TurnstileWidget> {
     );
   }
 }
+
+/// 按需人机验证：点击提交按钮后才创建 WebView 挑战，拿到 token 后自动关闭弹窗。
+/// 用户取消时返回 null，不会在页面初始加载时请求挑战页。
+class TurnstileChallenge {
+  static Future<String?> request(BuildContext context) async {
+    final controller = TurnstileController();
+    String? result;
+    void listener() {
+      final token = controller.current;
+      if (token.isEmpty || result != null) return;
+      result = token;
+      controller.token.removeListener(listener);
+      if (context.mounted) Navigator.of(context).maybePop();
+    }
+
+    controller.token.addListener(listener);
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('人机验证'),
+        content: SizedBox(
+          width: 320,
+          height: 96,
+          child: TurnstileWidget(controller: controller, height: 96),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    controller.token.removeListener(listener);
+    controller.dispose();
+    return result;
+  }
+}

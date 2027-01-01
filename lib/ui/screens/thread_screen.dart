@@ -376,7 +376,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           Row(
             children: [
               Avatar(
-                  url: card?.avatarUrl ?? ref.read(authProvider).avatarUrl,
+                  url: card?.avatarUrl,
                   name: info.author,
                   radius: 16),
               const SizedBox(width: 8),

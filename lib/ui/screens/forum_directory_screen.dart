@@ -19,7 +19,7 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     with SingleTickerProviderStateMixin {
   late final AppRepository _repo;
   late final TabController _tabs;
-  List<ForumGroup> _groups = [];
+  List<ForumGroup> _groups = AppRepository.cachedTree();
   List<ThreadRow> _latest = [];
   List<ThreadRow> _replies = [];
   List<ThreadRow> _hot = [];
@@ -31,7 +31,10 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     super.initState();
     _repo = ref.read(repositoryProvider);
     _tabs = TabController(length: 4, vsync: this);
-    _load();
+    // 有本地缓存时先展示缓存版块，再静默拉取最新数据。
+    _groups = visibleForumGroups(_groups);
+    _loading = _groups.isEmpty;
+    _load(silent: _groups.isNotEmpty);
   }
 
   @override
@@ -40,9 +43,9 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
     setState(() {
-      _loading = true;
+      _loading = !silent && _groups.isEmpty;
       _error = null;
     });
     try {
@@ -63,7 +66,8 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        // 有本地缓存时保留缓存内容，不因后台刷新失败而整页报错。
+        if (_groups.isEmpty) _error = '$e';
         _loading = false;
       });
     }
@@ -82,6 +86,11 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    ref.listen(authProvider, (previous, next) {
+      if (previous?.isLogin != next.isLogin) {
+        _load(silent: _groups.isNotEmpty);
+      }
+    });
     return Scaffold(
       appBar: AppBar(
         title: const Text('版块与动态'),

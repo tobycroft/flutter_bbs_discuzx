@@ -1,7 +1,9 @@
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 
 import 'api_error.dart';
+import 'proxy_manager.dart';
 import '../config/api_config.dart';
 
 /// 统一 RET 响应封装：HTTP 200 + {code, data, echo}，code == 0 时返回 data。
@@ -17,6 +19,14 @@ class ApiClient {
         'X-Client-Channel': ApiConfig.loginChannel,
       },
     ));
+    _dio.httpClientAdapter = _buildAdapter();
+    ProxyManager.instance.addListener((_) {
+      final current = _dio.httpClientAdapter;
+      if (current is IOHttpClientAdapter) {
+        _dio.httpClientAdapter = _buildAdapter();
+        current.close();
+      }
+    });
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
         if (uid.isNotEmpty && token.isNotEmpty) {
@@ -76,6 +86,11 @@ class ApiClient {
 
   late final Dio _dio;
   set httpClientAdapter(HttpClientAdapter adapter) => _dio.httpClientAdapter = adapter;
+
+  static IOHttpClientAdapter _buildAdapter() =>
+      IOHttpClientAdapter(
+        createHttpClient: () => ProxyManager.instance.createHttpClient(),
+      );
   String uid = '';
   String token = '';
   final VoidCallback? onAuthExpired;
