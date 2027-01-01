@@ -10,7 +10,9 @@ val isStableChannel = (System.getenv("BBS_RELEASE_CHANNEL") ?: "preview") == "st
 
 android {
     namespace = "cc.tuuz.bbs.bbs_discuzx"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android 14.x 要求 compileSdk >= 37；
+    // 仅提升编译 SDK，不影响 minSdk / targetSdk。
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
