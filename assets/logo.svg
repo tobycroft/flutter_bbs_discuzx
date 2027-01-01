@@ -8,9 +8,32 @@
   </defs>
   <g clip-path="url(#squircle)">
     <rect width="1024" height="1024" fill="url(#bg)"/>
-    <text x="512" y="504" text-anchor="middle" dominant-baseline="central"
+    <!-- 简笔画卡通男生 -->
+    <g transform="translate(123, -3.75) scale(0.76)"
+       fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 376 355 C 376 258, 428 205, 512 205 C 596 205, 648 258, 648 355 L 648 425 C 648 510, 592 575, 512 585 C 432 575, 376 510, 376 425 Z"/>
+      <path d="M 362 360 C 340 240, 404 160, 498 154 C 540 130, 582 146, 608 168 C 678 196, 684 278, 662 360"/>
+      <path d="M 362 360 C 400 310, 442 300, 480 305 C 522 310, 558 275, 590 248 C 616 285, 644 310, 662 360"/>
+      <path d="M 362 360 L 368 415 M 662 360 L 656 415"/>
+      <path d="M 376 398 C 348 388, 344 445, 376 452"/>
+      <path d="M 648 398 C 676 388, 680 445, 648 452"/>
+      <path d="M 420 370 Q 452 355 484 368"/>
+      <path d="M 540 368 Q 572 355 604 370"/>
+      <circle cx="454" cy="406" r="11" fill="#FFFFFF" stroke="none"/>
+      <circle cx="570" cy="406" r="11" fill="#FFFFFF" stroke="none"/>
+      <path d="M 512 406 L 504 456 Q 512 464 523 459"/>
+      <path d="M 474 498 Q 512 528 550 498"/>
+      <path d="M 462 568 L 462 618 M 562 568 L 562 618"/>
+      <path d="M 462 618 Q 512 652 562 618"/>
+      <path d="M 292 706 Q 330 625 462 618"/>
+      <path d="M 732 706 Q 694 625 562 618"/>
+    </g>
+    <text x="512" y="739" text-anchor="middle"
           font-family="'Arial Black', 'Helvetica Neue', sans-serif" font-weight="900"
-          font-size="300" letter-spacing="-4" fill="#FFFFFF">STB</text>
-    <circle cx="887" cy="420" r="27" fill="#4DE3D0"/>
+          font-size="277" letter-spacing="-3" fill="#FFFFFF">STB</text>
+    <circle cx="830" cy="575" r="21.5" fill="#4DE3D0"/>
+    <text x="512" y="853" text-anchor="middle"
+          font-family="Arial, 'Helvetica Neue', sans-serif" font-weight="700"
+          font-size="80" fill="#FFFFFF" fill-opacity="0.92">GoBBS</text>
   </g>
 </svg>
