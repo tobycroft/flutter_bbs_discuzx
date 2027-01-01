@@ -181,12 +181,39 @@ class RichHtml extends StatelessWidget {
   final String html;
   final void Function(String url)? onImageTap;
 
+  /// Discuz 帖子正文统一用 <table><tbody><tr><td class="t_f">...</td></tr></tbody></table>
+  /// 做版面包裹；flutter_html 3.0.0 会把 <table> 渲染成空白，导致正文与图片一起消失。
+  /// 仅剥离这一层固定布局外壳，保留 td.t_f 内的真实内容（含正文中的图片、链接等）。
+  static final RegExp _discuzPostWrapper = RegExp(
+    r'^\s*<table\b[^>]*>\s*(?:<tbody>\s*)?<tr\b[^>]*>\s*'
+    r'<td\b[^>]*class\s*=\s*["\x27][^"\x27]*\bt_f\b[^"\x27]*["\x27][^>]*>'
+    r'(.*)'
+    r'</td>\s*</tr>\s*(?:</tbody>\s*)?</table>\s*$',
+    dotAll: true,
+    caseSensitive: false,
+  );
+
+  /// Discuz 附件占位标签 `<ignore_js_op>` 仅用于 PC 端 JS 展开，flutter_html 会丢弃其子树。
+  static final RegExp _discuzIgnoreJsOp = RegExp(
+    r'</?ignore_js_op\s*>',
+    caseSensitive: false,
+  );
+
+  @visibleForTesting
+  static String normalizeHtml(String raw) {
+    final match = _discuzPostWrapper.firstMatch(raw);
+    var body = match == null ? raw : (match.group(1)?.trim() ?? raw);
+    body = body.replaceAll(_discuzIgnoreJsOp, '');
+    return body;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (html.trim().isEmpty) return const SizedBox.shrink();
+    final data = normalizeHtml(html);
+    if (data.trim().isEmpty) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     return Html(
-      data: html,
+      data: data,
       extensions: [
         ImageExtension(
           builder: (ctx) {
