@@ -120,6 +120,12 @@ class Forum {
   final bool canAccess;
   final bool canPost;
   final bool canModerate;
+
+  /// 版块可见范围：0 游客可见，1 登录用户可见，2 LV1+ 可见。
+  final int viewScope;
+
+  /// 看帖等级门槛（默认 1）。
+  final int viewLevel;
   final int newThreadCount;
   final List<ForumType> types;
   final List<Forum> subforums;
@@ -138,6 +144,8 @@ class Forum {
     this.canAccess = true,
     this.canPost = true,
     this.canModerate = false,
+    this.viewScope = 0,
+    this.viewLevel = 1,
     this.newThreadCount = 0,
     this.types = const [],
     this.subforums = const [],
@@ -164,6 +172,8 @@ class Forum {
       canAccess: m['can_access'] != false,
       canPost: m['can_post'] != false,
       canModerate: asBool(m['can_moderate']),
+      viewScope: asInt(m['view_scope']),
+      viewLevel: asInt(m['view_level'], 1),
       newThreadCount: asInt(m['new_thread_count']),
       types: asList(m['types']).map(ForumType.fromJson).toList(),
       subforums: asList(m['subforums']).map(Forum.fromJson).toList(),
@@ -212,6 +222,8 @@ List<ForumGroup> visibleForumGroups(List<ForumGroup> groups) => groups
                 canAccess: f.canAccess,
                 canPost: f.canPost,
                 canModerate: f.canModerate,
+                viewScope: f.viewScope,
+                viewLevel: f.viewLevel,
                 newThreadCount: f.newThreadCount,
                 types: f.types,
                 subforums: f.subforums.where((s) => s.canAccess).toList(),

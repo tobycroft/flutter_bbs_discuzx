@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api_error.dart';
 import '../../core/format.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
@@ -31,6 +32,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
   bool _updating = true;
   bool _loadingMore = false;
   String? _error;
+  ApiException? _accessDenied;
 
   @override
   void initState() {
@@ -68,6 +70,7 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
         _updating = true;
         _loading = _threads.isEmpty;
         _error = null;
+        _accessDenied = null;
         _cursor = '';
         _beforeTid = 0;
       });
@@ -106,6 +109,21 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
         _loading = false;
         _updating = false;
         _loadingMore = false;
+        _accessDenied = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        if (e.isForumAccessDenied) {
+          // 未登录优先按「需要登录」处理，已登录才按 User Level 提示门槛。
+          _accessDenied = e;
+          _error = null;
+        } else if (_threads.isEmpty) {
+          _error = e.message;
+        }
+        _loading = false;
+        _updating = false;
+        _loadingMore = false;
       });
     } catch (e) {
       if (!mounted) return;
@@ -132,8 +150,16 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
+    ref.listen(authProvider, (previous, next) {
+      if (previous != null && previous.isLogin != next.isLogin) {
+        _load(refresh: true);
+      }
+    });
     final scheme = Theme.of(context).colorScheme;
     final forum = _forum;
+    final denied = _accessDenied == null
+        ? null
+        : forumAccessDeniedOf(isLogin: auth.isLogin, error: _accessDenied!);
     return Scaffold(
       appBar: AppBar(
         title: Text(forum?.name ?? '版块', overflow: TextOverflow.ellipsis),
@@ -178,9 +204,18 @@ class _ForumScreenState extends ConsumerState<ForumScreen> {
           Expanded(
             child: _loading
                 ? const LoadingView()
-                : _error != null
-                    ? ErrorView(message: _error!, onRetry: () => _load(refresh: true))
-                    : RefreshIndicator(
+                : denied != null
+                    ? AccessDeniedView(
+                        message: denied.message,
+                        needLogin: denied.needLogin,
+                        onLogin: () => context.push(
+                            '/login?redirect=${Uri.encodeComponent('/forum/${widget.fid}')}'),
+                        onRetry: () => _load(refresh: true),
+                        onBack: () => context.pop(),
+                      )
+                    : _error != null
+                        ? ErrorView(message: _error!, onRetry: () => _load(refresh: true))
+                        : RefreshIndicator(
                         onRefresh: () => _load(refresh: true),
                         child: NotificationListener<ScrollNotification>(
                           onNotification: (n) {

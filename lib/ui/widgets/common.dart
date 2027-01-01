@@ -115,6 +115,76 @@ class ErrorView extends StatelessWidget {
       );
 }
 
+/// 版块访问门槛不足时的状态页。
+/// 未登录时「需要登录」优先于等级门槛，只提供「登录」「返回」；
+/// 已登录后才按 User Level 提示门槛，并提供「重试」「返回」。
+class AccessDeniedView extends StatelessWidget {
+  const AccessDeniedView({
+    super.key,
+    required this.message,
+    required this.needLogin,
+    this.onLogin,
+    this.onRetry,
+    this.onBack,
+  });
+
+  final String message;
+  final bool needLogin;
+  final VoidCallback? onLogin;
+  final VoidCallback? onRetry;
+  final VoidCallback? onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              needLogin ? Icons.login_rounded : Icons.lock_outline_rounded,
+              size: 42,
+              color: scheme.outline,
+            ),
+            const SizedBox(height: 12),
+            Text(message,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                if (needLogin && onLogin != null)
+                  FilledButton.icon(
+                    onPressed: onLogin,
+                    icon: const Icon(Icons.login_rounded),
+                    label: const Text('登录'),
+                  ),
+                if (!needLogin && onRetry != null)
+                  OutlinedButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('重试'),
+                  ),
+                if (onBack != null)
+                  OutlinedButton.icon(
+                    onPressed: onBack,
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    label: const Text('返回'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class EmptyState extends StatelessWidget {
   const EmptyState({super.key, this.icon = Icons.inbox_rounded, this.message = '暂无内容'});
 
