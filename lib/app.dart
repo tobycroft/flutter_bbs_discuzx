@@ -62,7 +62,7 @@ class _BbsAppState extends ConsumerState<BbsApp> {
     return MaterialApp.router(
       title: site.info.siteName,
       theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      darkTheme: AppTheme.dark(oled: site.oledOptimized),
       themeMode: site.themeMode,
       routerConfig: _router,
       debugShowCheckedModeBanner: false,

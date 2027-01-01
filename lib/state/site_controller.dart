@@ -10,6 +10,14 @@ import '../data/repositories.dart';
 
 const _themeKey = 'bbs_theme_mode';
 const _contentFontSizeKey = 'bbs_content_font_size';
+const _oledKey = 'bbs_oled_optimized';
+
+/// 解析首帧缓存中的 OLED 开关，兼容 bool / String 形式。
+bool oledOptimizedFromRaw(Object? raw) => raw is bool
+    ? raw
+    : raw is String
+        ? raw == 'true'
+        : false;
 
 const double defaultContentFontSize = 15;
 const double minContentFontSize = 12;
@@ -30,12 +38,14 @@ class SiteState {
   final SiteInfo info;
   final ThemeMode themeMode;
   final double contentFontSize;
+  final bool oledOptimized;
   final int unreadNotify;
 
   const SiteState({
     this.info = const SiteInfo(),
     this.themeMode = ThemeMode.system,
     this.contentFontSize = defaultContentFontSize,
+    this.oledOptimized = false,
     this.unreadNotify = 0,
   });
 
@@ -43,12 +53,14 @@ class SiteState {
     SiteInfo? info,
     ThemeMode? themeMode,
     double? contentFontSize,
+    bool? oledOptimized,
     int? unreadNotify,
   }) =>
       SiteState(
         info: info ?? this.info,
         themeMode: themeMode ?? this.themeMode,
         contentFontSize: contentFontSize ?? this.contentFontSize,
+        oledOptimized: oledOptimized ?? this.oledOptimized,
         unreadNotify: unreadNotify ?? this.unreadNotify,
       );
 }
@@ -67,6 +79,10 @@ class SiteNotifier extends Notifier<SiteState> {
       'content_font_size',
       contentFontSizeFromRaw,
     );
+    final cachedOled = Utils.instance.readMeta(
+      'oled_optimized',
+      oledOptimizedFromRaw,
+    );
     Future.microtask(() async {
       await _loadPreferences();
       await Future.wait([loadSite(), refreshUnread()]);
@@ -75,6 +91,7 @@ class SiteNotifier extends Notifier<SiteState> {
       info: cachedSite ?? const SiteInfo(),
       themeMode: themeFromRaw(cachedTheme),
       contentFontSize: cachedFontSize ?? defaultContentFontSize,
+      oledOptimized: cachedOled ?? false,
     );
   }
 
@@ -90,12 +107,15 @@ class SiteNotifier extends Notifier<SiteState> {
       final rawTheme = prefs.getString(_themeKey) ?? 'system';
       final rawSize = prefs.getDouble(_contentFontSizeKey) ??
           contentFontSizeFromRaw(prefs.getString(_contentFontSizeKey));
-      // 先恢复状态，不等待缓存写入；避免磁盘或平台通道延迟影响字号生效。
+      final rawOled = prefs.getBool(_oledKey) ?? false;
+      // 先恢复状态，不等待缓存写入；避免磁盘或平台通道延迟影响字号与 OLED 生效。
       state = state.copyWith(
         themeMode: themeFromRaw(rawTheme),
         contentFontSize: rawSize ?? state.contentFontSize,
+        oledOptimized: rawOled,
       );
       await Utils.instance.writeMeta('theme_mode', rawTheme);
+      await Utils.instance.writeMeta('oled_optimized', rawOled);
       if (rawSize != null) {
         await Utils.instance.writeMeta('content_font_size', rawSize);
       }
@@ -131,6 +151,24 @@ class SiteNotifier extends Notifier<SiteState> {
     }
     // meta 仅用于首帧缓存，不阻塞字号持久化与界面刷新（内部已吞掉异常）。
     unawaited(Utils.instance.writeMeta('content_font_size', clamped));
+  }
+
+  /// OLED 优化：开启时自动切到暗黑模式，让纯黑配色立即生效；
+  /// 关闭时保留当前显示模式，避免把用户原有的外观选择改掉。
+  Future<void> setOledOptimized(bool enabled) async {
+    final nextTheme = enabled ? ThemeMode.dark : state.themeMode;
+    state = state.copyWith(oledOptimized: enabled, themeMode: nextTheme);
+    unawaited(Utils.instance.writeMeta('oled_optimized', enabled));
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_oledKey, enabled);
+      if (enabled) {
+        await prefs.setString(_themeKey, 'dark');
+        await Utils.instance.writeMeta('theme_mode', 'dark');
+      }
+    } catch (_) {
+      // 忽略持久化失败
+    }
   }
 
   Future<void> loadSite() async {

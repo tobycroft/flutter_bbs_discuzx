@@ -291,6 +291,8 @@ void main() {
     await pumpApp(tester);
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('系统说明'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('系统说明'));
     await tester.pumpAndSettle();
 

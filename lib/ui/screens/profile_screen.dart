@@ -12,6 +12,7 @@ import '../../state/update_controller.dart';
 import '../widgets/common.dart';
 import '../widgets/content_font_size_tile.dart';
 import '../widgets/display_mode.dart';
+import '../widgets/oled_tile.dart';
 import '../widgets/proxy_settings_tile.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -206,6 +207,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
               child: Column(
                 children: [
                   const ContentFontSizeTile(),
+                  const OledOptimizedTile(),
                   const ProxySettingsTile(),
                   _cacheClearTile(),
                   ListTile(
@@ -310,6 +312,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                           const DisplayModeSegment(),
                         ],
                       ),
+                      const OledOptimizedTile(contentPadding: EdgeInsets.zero),
                       const ContentFontSizeTile(contentPadding: EdgeInsets.zero),
                       const SizedBox(height: 10),
                       ListTile(

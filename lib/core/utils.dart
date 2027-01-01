@@ -56,6 +56,7 @@ class Utils {
     'dashboard_hot',
     'theme_mode',
     'content_font_size',
+    'oled_optimized',
   };
 
   Directory? _root;
