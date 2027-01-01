@@ -1,18 +1,12 @@
 /// 编译期接口配置。
 ///
-/// 默认走正式站同域 /api（Nginx 反代到 Go 后端 /v1）；
-/// 本地联调可传：
-///   flutter run --dart-define=BBS_API_BASE_URL=http://127.0.0.1:8081/v1
+/// 接口地址不写入代码库，仅在编译期通过 --dart-define 注入：
+///   flutter run --dart-define=BBS_API_BASE_URL=API_BASE --dart-define=BBS_WS_URL=WS_BASE
+/// CI 构建从 GitHub Actions Secrets（BBS_API_BASE_URL / BBS_WS_URL）读取。
 class ApiConfig {
-  static const String baseUrl = String.fromEnvironment(
-    'BBS_API_BASE_URL',
-    defaultValue: 'https://stboy.tuuz.fun/api',
-  );
+  static const String baseUrl = String.fromEnvironment('BBS_API_BASE_URL');
 
-  static const String wsUrl = String.fromEnvironment(
-    'BBS_WS_URL',
-    defaultValue: 'wss://stboy.tuuz.fun/ws',
-  );
+  static const String wsUrl = String.fromEnvironment('BBS_WS_URL');
 
   /// 手机端登录渠道：与电脑端（web）各自独立维护单管理员在线。
   static const String loginChannel = 'mobile';

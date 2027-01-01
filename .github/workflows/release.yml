@@ -37,9 +37,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # 线上正式站同域 /api；可用仓库 Variables 覆盖（例如联调环境）。
-  BBS_API_BASE_URL: ${{ vars.BBS_API_BASE_URL || 'https://stboy.tuuz.fun/api' }}
-  BBS_WS_URL: ${{ vars.BBS_WS_URL || 'wss://stboy.tuuz.fun/ws' }}
+  # 接口地址不写入代码库，仅从 GitHub Secrets 在编译期注入。
+  BBS_API_BASE_URL: ${{ secrets.BBS_API_BASE_URL }}
+  BBS_WS_URL: ${{ secrets.BBS_WS_URL }}
   FLUTTER_VERSION: '3.47.2'
 
 jobs:
@@ -72,6 +72,13 @@ jobs:
 
       - name: Test
         run: flutter test
+
+      - name: Verify API config
+        run: |
+          if [ -z "$BBS_API_BASE_URL" ] || [ -z "$BBS_WS_URL" ]; then
+            echo "::error::缺少仓库 Secrets：BBS_API_BASE_URL / BBS_WS_URL"
+            exit 1
+          fi
 
       - name: Resolve release channel
         id: meta
