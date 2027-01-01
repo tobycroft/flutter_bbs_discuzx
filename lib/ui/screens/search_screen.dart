@@ -7,16 +7,21 @@ import '../../state/search_history.dart';
 import '../widgets/common.dart';
 import '../widgets/turnstile_widget.dart';
 
+/// 点击搜索时按需弹出 Turnstile 验证，平时不显示验证控件。
+typedef TurnstileVerifier = Future<String?> Function(BuildContext context);
+
 /// 搜索页：历史记录/结果在上方，搜索框固定在底部 Dock 栏上方。
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({
     super.key,
     this.initialKeyword = '',
-    this.turnstileController,
+    this.initialTurnstileToken = '',
+    this.verifyTurnstile,
   });
 
   final String initialKeyword;
-  final TurnstileController? turnstileController;
+  final String initialTurnstileToken;
+  final TurnstileVerifier? verifyTurnstile;
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -26,10 +31,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   late final AppRepository _repo;
   late final SearchHistoryStore _historyStore;
   final _controller = TextEditingController();
-  late final TurnstileController _turnstile;
-  late final bool _ownsTurnstile;
-  bool _pendingVerify = false;
   bool _initialSearchDone = false;
+  bool _verifying = false;
+  String _turnstileToken = '';
   List<String> _history = [];
   List<ThreadRow> _results = [];
   String _keyword = '';
@@ -45,10 +49,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.initState();
     _repo = ref.read(repositoryProvider);
     _historyStore = ref.read(searchHistoryProvider);
-    _ownsTurnstile = widget.turnstileController == null;
-    _turnstile = widget.turnstileController ?? TurnstileController();
+    _turnstileToken = widget.initialTurnstileToken;
     _controller.addListener(_onTextChanged);
-    _turnstile.token.addListener(_onTurnstileToken);
     _loadHistory();
   }
 
@@ -64,17 +66,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   void dispose() {
     _controller.removeListener(_onTextChanged);
-    _turnstile.token.removeListener(_onTurnstileToken);
     _controller.dispose();
-    if (_ownsTurnstile) _turnstile.dispose();
     super.dispose();
-  }
-
-  void _onTurnstileToken() {
-    if (_turnstile.current.isNotEmpty && _pendingVerify) {
-      _pendingVerify = false;
-      _search();
-    }
   }
 
   void _onTextChanged() {
@@ -105,6 +98,55 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     setState(() => _history = items);
   }
 
+  /// 弹出按需验证弹窗；Turnstile 成功后自动关闭并返回 token。
+  Future<String?> _showTurnstileDialog() async {
+    final controller = TurnstileController();
+    String? result;
+    void listener() {
+      final token = controller.current;
+      if (token.isEmpty || result != null) return;
+      result = token;
+      controller.token.removeListener(listener);
+      if (mounted) Navigator.of(context).maybePop();
+    }
+
+    controller.token.addListener(listener);
+    await showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('人机验证'),
+        content: SizedBox(
+          width: 320,
+          height: 96,
+          child: TurnstileWidget(controller: controller, height: 96),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    controller.token.removeListener(listener);
+    controller.dispose();
+    return result;
+  }
+
+  Future<String?> _ensureTurnstileToken() async {
+    if (_turnstileToken.isNotEmpty) return _turnstileToken;
+    if (_verifying) return null;
+    _verifying = true;
+    try {
+      final token = await (widget.verifyTurnstile ?? _showTurnstileDialog).call(context);
+      if (!mounted || token == null || token.isEmpty) return null;
+      _turnstileToken = token;
+      return token;
+    } finally {
+      _verifying = false;
+    }
+  }
+
   Future<void> _search({String? keyword}) async {
     final kw = (keyword ?? _controller.text).trim();
     if (kw.isEmpty) return;
@@ -115,71 +157,56 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         selection: TextSelection.collapsed(offset: kw.length),
       );
     }
-    final token = _turnstile.current;
-    if (token.isEmpty) {
-      _pendingVerify = true;
-      setState(() {
-        _hadText = true;
-        _keyword = kw;
-        _searched = true;
-        _loading = false;
-        _results = [];
-        _hasMore = false;
-        _error = '请完成人机验证后搜索';
-      });
-      return;
-    }
-    _pendingVerify = false;
+    final token = await _ensureTurnstileToken();
+    if (token == null) return;
+    await _performSearch(kw, token, reset: true);
+  }
+
+  Future<void> _performSearch(String kw, String token, {required bool reset}) async {
     setState(() {
       _hadText = true;
       _keyword = kw;
       _searched = true;
-      _loading = true;
-      _loadingMore = false;
+      _loading = reset;
+      _loadingMore = !reset;
       _error = null;
-      _results = [];
-      _hasMore = false;
-      _beforeTid = 0;
+      if (reset) {
+        _results = [];
+        _hasMore = false;
+        _beforeTid = 0;
+      }
     });
-    final history = await _historyStore.record(kw);
-    if (mounted) setState(() => _history = history);
+    if (reset) {
+      final history = await _historyStore.record(kw);
+      if (mounted) setState(() => _history = history);
+    }
     try {
-      final res = await _repo.searchAll(kw, turnstileToken: token);
+      final res = await _repo.searchAll(kw,
+          beforeTid: reset ? 0 : _beforeTid, turnstileToken: token);
       if (!mounted) return;
       setState(() {
-        _results = res.list;
+        _results = reset ? res.list : [..._results, ...res.list];
         _hasMore = res.hasMore;
         if (res.list.isNotEmpty) _beforeTid = res.list.last.tid;
         _loading = false;
+        _loadingMore = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = '$e';
         _loading = false;
+        _loadingMore = false;
       });
-      if ('$e'.contains('人机验证')) await _turnstile.reset();
+      if ('$e'.contains('人机验证')) _turnstileToken = '';
     }
   }
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore || _keyword.isEmpty || _beforeTid <= 0) return;
-    setState(() => _loadingMore = true);
-    try {
-      final res = await _repo.searchAll(_keyword,
-          beforeTid: _beforeTid, turnstileToken: _turnstile.current);
-      if (!mounted) return;
-      setState(() {
-        _results.addAll(res.list);
-        _hasMore = res.hasMore;
-        if (res.list.isNotEmpty) _beforeTid = res.list.last.tid;
-        _loadingMore = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loadingMore = false);
-      if ('$e'.contains('人机验证')) await _turnstile.reset();
-    }
+    final token = await _ensureTurnstileToken();
+    if (token == null) return;
+    await _performSearch(_keyword, token, reset: false);
   }
 
   @override
@@ -200,7 +227,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       body: Column(
         children: [
           Expanded(child: _buildContent()),
-          TurnstileWidget(controller: _turnstile),
           _buildBottomSearchBar(scheme),
         ],
       ),

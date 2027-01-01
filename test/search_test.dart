@@ -9,7 +9,6 @@ import 'package:bbs_discuzx/data/models.dart';
 import 'package:bbs_discuzx/data/repositories.dart';
 import 'package:bbs_discuzx/state/search_history.dart';
 import 'package:bbs_discuzx/ui/screens/search_screen.dart';
-import 'package:bbs_discuzx/ui/widgets/turnstile_widget.dart';
 
 class _SearchRepo extends AppRepository {
   _SearchRepo(this.keywords, this.tokens) : super(ApiClient());
@@ -52,22 +51,26 @@ void main() {
     expect(await store.load(), isEmpty);
   });
 
-  testWidgets('搜索页显示历史记录，底部搜索框可发起搜索并写入历史', (tester) async {
+  testWidgets('搜索页不常驻验证，点击搜索时才触发 Turnstile 并携带 token', (tester) async {
     SharedPreferences.setMockInitialValues({
       searchHistoryKey: ['历史关键词'],
     });
     final queried = <String>[];
     final tokens = <String>[];
     final repo = _SearchRepo(queried, tokens);
-    final turnstile = TurnstileController()..token.value = 'mock-token';
-    addTearDown(turnstile.dispose);
+    var verifyCalls = 0;
 
     Future<void> pumpSearch() => tester.pumpWidget(
           ProviderScope(
             overrides: [repositoryProvider.overrideWithValue(repo)],
             child: MaterialApp(
               theme: AppTheme.light(),
-              home: SearchScreen(turnstileController: turnstile),
+              home: SearchScreen(
+                verifyTurnstile: (_) async {
+                  verifyCalls++;
+                  return 'mock-token';
+                },
+              ),
             ),
           ),
         );
@@ -78,18 +81,25 @@ void main() {
     expect(find.text('搜索历史'), findsOneWidget);
     expect(find.text('历史关键词'), findsOneWidget);
     expect(find.text('搜索主题标题'), findsOneWidget);
-    expect(
-      tester.getCenter(find.text('搜索历史')).dy,
-      lessThan(tester.getCenter(find.text('搜索主题标题')).dy),
-    );
+    expect(find.text('人机验证'), findsNothing);
+    expect(verifyCalls, 0);
 
     await tester.enterText(find.byType(TextField), '新关键词');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
 
+    expect(verifyCalls, 1);
     expect(queried, ['新关键词']);
     expect(tokens, ['mock-token']);
     expect(find.text('搜索结果主题'), findsOneWidget);
+
+    // 已验证 token 在有效期内复用，不必再次弹出验证。
+    await tester.enterText(find.byType(TextField), '第二个词');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(verifyCalls, 1);
+    expect(queried, ['新关键词', '第二个词']);
+    expect(tokens, ['mock-token', 'mock-token']);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await pumpSearch();
@@ -98,36 +108,28 @@ void main() {
     expect(find.text('历史关键词'), findsOneWidget);
   });
 
-  testWidgets('未完成人机验证时拦截搜索，拿到 token 后自动搜索', (tester) async {
+  testWidgets('取消验证不会发起搜索', (tester) async {
     SharedPreferences.setMockInitialValues({searchHistoryKey: []});
     final queried = <String>[];
     final tokens = <String>[];
     final repo = _SearchRepo(queried, tokens);
-    final turnstile = TurnstileController();
-    addTearDown(turnstile.dispose);
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [repositoryProvider.overrideWithValue(repo)],
         child: MaterialApp(
           theme: AppTheme.light(),
-          home: SearchScreen(
-            initialKeyword: '待验证词',
-            turnstileController: turnstile,
-          ),
+          home: SearchScreen(verifyTurnstile: (_) async => null),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('请完成人机验证后搜索'), findsOneWidget);
-    expect(queried, isEmpty);
-
-    turnstile.token.value = 'fresh-token';
+    await tester.enterText(find.byType(TextField), '未验证词');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
 
-    expect(queried, ['待验证词']);
-    expect(tokens, ['fresh-token']);
-    expect(find.text('搜索结果主题'), findsOneWidget);
+    expect(queried, isEmpty);
+    expect(find.text('搜索主题标题'), findsOneWidget);
   });
 }
