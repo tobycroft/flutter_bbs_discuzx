@@ -98,7 +98,9 @@ class _SystemInfoScreenState extends State<SystemInfoScreen> {
                 style: TextStyle(fontSize: 12, height: 1.5,
                     color: scheme.onSurfaceVariant),
               ),
-              if (Platform.isAndroid && !_hasManageStorage) ...[
+              if (Platform.isAndroid &&
+                  !_hasManageStorage &&
+                  !Utils.instance.cacheRootPath.startsWith('/sdcard/Download/')) ...[
                 const SizedBox(height: 10),
                 Text(
                   'Android 11+ 如需写入公共 Download/discuz 目录，请在系统设置中授予“所有文件访问权限”；'
