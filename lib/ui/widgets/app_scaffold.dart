@@ -65,7 +65,8 @@ class AppScaffold extends ConsumerWidget {
 
     int selected = 0;
     for (var i = 0; i < routes.length; i++) {
-      if (path == routes[i] || (i == 1 && path.startsWith('/forum/'))) {
+      if (path == routes[i] ||
+          (i == 1 && (path.startsWith('/forums') || path.startsWith('/forum/')))) {
         selected = i;
         break;
       }

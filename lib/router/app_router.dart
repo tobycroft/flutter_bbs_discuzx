@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../data/models.dart';
 import '../state/auth_controller.dart';
 import '../ui/screens/admin_screen.dart';
 import '../ui/screens/forum_directory_screen.dart';
 import '../ui/screens/forum_screen.dart';
+import '../ui/screens/forum_submenu_screen.dart';
 import '../ui/screens/guestbook_screen.dart';
 import '../ui/screens/home_screen.dart';
 import '../ui/screens/login_screen.dart';
@@ -61,6 +63,11 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
         routes: [
           GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
           GoRoute(path: '/forums', builder: (_, _) => const ForumDirectoryScreen()),
+          GoRoute(
+            path: '/forums/submenu',
+            builder: (_, state) =>
+                ForumSubmenuScreen(forum: state.extra as Forum),
+          ),
           GoRoute(path: '/forum/:fid', builder: (_, state) =>
               ForumScreen(fid: int.tryParse(state.pathParameters['fid'] ?? '') ?? 0)),
           GoRoute(

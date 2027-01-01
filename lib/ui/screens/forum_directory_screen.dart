@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/format.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
+import '../../state/favorite_forums.dart';
 import '../widgets/common.dart';
+import '../widgets/forum_tile.dart';
 
+/// 版块目录：仅展示版块与「我的收藏」两个标签。
+/// 后端平铺返回的子版块会先归并成层级，通过二级菜单逐步进入；
+/// 长按任意版块即可加入/移出本地收藏。
 class ForumDirectoryScreen extends ConsumerStatefulWidget {
   const ForumDirectoryScreen({super.key});
 
@@ -19,10 +23,8 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     with SingleTickerProviderStateMixin {
   late final AppRepository _repo;
   late final TabController _tabs;
-  List<ForumGroup> _groups = visibleForumGroups(AppRepository.cachedTree());
-  List<ThreadRow> _latest = AppRepository.cachedDashboardThreads();
-  List<ThreadRow> _replies = AppRepository.cachedDashboardReplies();
-  List<ThreadRow> _hot = AppRepository.cachedDashboardHot();
+  List<ForumGroup> _groups =
+      nestForumGroups(visibleForumGroups(AppRepository.cachedTree()));
   bool _loading = true;
   bool _updating = true;
   String? _error;
@@ -31,12 +33,8 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
   void initState() {
     super.initState();
     _repo = ref.read(repositoryProvider);
-    _tabs = TabController(length: 4, vsync: this);
-    // 首帧直接展示缓存版块与标签内容，再后台拉取最新数据回填。
-    _loading = _groups.isEmpty &&
-        _latest.isEmpty &&
-        _replies.isEmpty &&
-        _hot.isEmpty;
+    _tabs = TabController(length: 2, vsync: this);
+    _loading = _groups.isEmpty;
     _load(silent: !_loading);
   }
 
@@ -46,39 +44,24 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     super.dispose();
   }
 
-  bool get _hasCachedContent =>
-      _groups.isNotEmpty ||
-      _latest.isNotEmpty ||
-      _replies.isNotEmpty ||
-      _hot.isNotEmpty;
-
   Future<void> _load({bool silent = false}) async {
     setState(() {
       _updating = true;
-      _loading = !silent && !_hasCachedContent;
+      _loading = !silent && _groups.isEmpty;
       _error = null;
     });
     try {
-      final results = await Future.wait([
-        _repo.tree(),
-        _repo.dashboardThreads(),
-        _repo.dashboardReplies(),
-        _repo.dashboardHot(),
-      ]);
+      final groups = await _repo.tree();
       if (!mounted) return;
       setState(() {
-        _groups = visibleForumGroups(results[0] as List<ForumGroup>);
-        _latest = results[1] as List<ThreadRow>;
-        _replies = results[2] as List<ThreadRow>;
-        _hot = results[3] as List<ThreadRow>;
+        _groups = nestForumGroups(visibleForumGroups(groups));
         _loading = false;
         _updating = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        // 有本地缓存时保留缓存内容，不因后台刷新失败而整页报错。
-        if (!_hasCachedContent) _error = '$e';
+        if (_groups.isEmpty) _error = '$e';
         _loading = false;
         _updating = false;
       });
@@ -98,14 +81,15 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    ref.watch(favoriteForumsProvider);
     ref.listen(authProvider, (previous, next) {
       if (previous != null && previous.isLogin != next.isLogin) {
-        _load(silent: _hasCachedContent);
+        _load(silent: _groups.isNotEmpty);
       }
     });
     return Scaffold(
       appBar: AppBar(
-        title: const Text('版块与动态'),
+        title: const Text('版块'),
         actions: [
           if (ref.watch(authProvider).isLogin)
             IconButton(
@@ -118,9 +102,7 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
           controller: _tabs,
           tabs: const [
             Tab(text: '版块'),
-            Tab(text: '最新'),
-            Tab(text: '回复'),
-            Tab(text: '热门'),
+            Tab(text: '我的收藏'),
           ],
         ),
       ),
@@ -135,18 +117,8 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
                     : TabBarView(
                         controller: _tabs,
                         children: [
-                          RefreshIndicator(
-                            onRefresh: _load,
-                            child: _groups.isEmpty
-                                ? const EmptyState(message: '暂无版块')
-                                : ListView(
-                                    padding: const EdgeInsets.only(bottom: 24),
-                                    children: _groups.map((g) => _groupCard(g, scheme)).toList(),
-                                  ),
-                          ),
-                          _threadTab(_latest),
-                          _threadTab(_replies),
-                          _threadTab(_hot),
+                          _forumTab(scheme),
+                          _favoritesTab(scheme),
                         ],
                       ),
           ),
@@ -155,144 +127,103 @@ class _ForumDirectoryScreenState extends ConsumerState<ForumDirectoryScreen>
     );
   }
 
-  Widget _threadTab(List<ThreadRow> list) => RefreshIndicator(
+  Widget _forumTab(ColorScheme scheme) => RefreshIndicator(
         onRefresh: _load,
-        child: list.isEmpty
-            ? const EmptyState(message: '暂无主题')
-            : ListView.separated(
-                itemCount: list.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, i) => ThreadTile(thread: list[i]),
+        child: _groups.isEmpty
+            ? const EmptyState(message: '暂无版块')
+            : ListView(
+                padding: const EdgeInsets.only(bottom: 24),
+                children: [
+                  for (final group in _groups) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                      child: Row(
+                        children: [
+                          Icon(Icons.folder_open_rounded,
+                              size: 18, color: scheme.primary),
+                          const SizedBox(width: 6),
+                          Text(group.name,
+                              style: Theme.of(context).textTheme.titleSmall),
+                        ],
+                      ),
+                    ),
+                    ...group.forums.map(
+                      (f) => ForumTile(forum: f, groupName: group.name),
+                    ),
+                  ],
+                ],
               ),
       );
 
-  Widget _groupCard(ForumGroup group, ColorScheme scheme) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-          child: Row(
-            children: [
-              Icon(Icons.folder_open_rounded, size: 18, color: scheme.primary),
-              const SizedBox(width: 6),
-              Text(group.name, style: Theme.of(context).textTheme.titleSmall),
-            ],
-          ),
-        ),
-        ...group.forums.map((f) => _forumTile(f, scheme, 0)),
-      ],
-    );
-  }
-
-  Widget _forumTile(Forum forum, ColorScheme scheme, int depth) {
-    final hasSubs = forum.subforums.isNotEmpty;
-    return Card(
-      margin: EdgeInsets.fromLTRB(12 + depth * 12, 4, 12, 4),
-      child: Column(
-        children: [
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            leading: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: scheme.primaryContainer,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                forum.name.isEmpty ? '版' : forum.name.substring(0, 1),
-                style: TextStyle(
-                    fontWeight: FontWeight.w700, color: scheme.onPrimaryContainer),
-              ),
-            ),
-            title: Row(
+  Widget _favoritesTab(ColorScheme scheme) {
+    final favorites = ref.watch(favoriteForumsProvider);
+    final live = <int, Forum>{};
+    final groupOf = <int, String>{};
+    for (final group in _groups) {
+      for (final forum in group.forums) {
+        _collectForums(forum, group.name, live, groupOf);
+      }
+    }
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: favorites.isEmpty
+          ? const EmptyState(message: '暂无收藏 · 在「版块」长按版块即可加入')
+          : ListView(
+              padding: const EdgeInsets.only(bottom: 24),
               children: [
-                Expanded(
-                  child: Text(forum.name,
-                      maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text('长按条目可取消收藏',
+                      style:
+                          TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
                 ),
-                if (forum.newThreadCount > 0)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: scheme.error,
-                      borderRadius: BorderRadius.circular(9),
+                for (final fav in favorites)
+                  if (live[fav.fid] case final forum?)
+                    ForumTile(
+                      forum: forum,
+                      groupName: groupOf[forum.fid] ?? fav.groupName,
+                    )
+                  else
+                    Card(
+                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                      child: ListTile(
+                        leading: Icon(Icons.star_rounded, color: scheme.primary),
+                        title: Text(fav.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: fav.groupName == null
+                            ? null
+                            : Text(fav.groupName!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.onSurfaceVariant)),
+                        trailing: IconButton(
+                          tooltip: '取消收藏',
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          onPressed: () =>
+                              ref.read(favoriteForumsProvider.notifier).remove(fav.fid),
+                        ),
+                        onTap: () => context.push('/forum/${fav.fid}'),
+                        onLongPress: () =>
+                            ref.read(favoriteForumsProvider.notifier).remove(fav.fid),
+                      ),
                     ),
-                    child: Text('${forum.newThreadCount}',
-                        style: const TextStyle(fontSize: 10, color: Colors.white)),
-                  ),
               ],
             ),
-            subtitle: Text(
-              '${formatCount(forum.threads)} 主题 · ${formatCount(forum.posts)} 帖子'
-              '${forum.moderators.isNotEmpty ? ' · 版主: ${forum.moderators.join("、")}' : ''}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-            ),
-            trailing: forum.isContainer && hasSubs
-                ? const Icon(Icons.expand_more_rounded)
-                : const Icon(Icons.chevron_right_rounded),
-            onTap: () {
-              if (forum.isContainer && hasSubs) {
-                _showSubforums(forum, scheme);
-              } else {
-                context.push('/forum/${forum.fid}');
-              }
-            },
-          ),
-          if (forum.desc.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(62, 0, 12, 8),
-              child: Text(forum.desc,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-            ),
-        ],
-      ),
     );
   }
 
-  void _showSubforums(Forum forum, ColorScheme scheme) {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(forum.name, style: Theme.of(context).textTheme.titleMedium),
-            ),
-            const SizedBox(height: 8),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: forum.subforums
-                    .map((sub) => ListTile(
-                          title: Text(sub.name),
-                          subtitle: Text('${formatCount(sub.threads)} 主题'),
-                          trailing: sub.newThreadCount > 0
-                              ? Text('${sub.newThreadCount} 新',
-                                  style: TextStyle(fontSize: 11, color: scheme.error))
-                              : null,
-                          onTap: () {
-                            Navigator.pop(context);
-                            context.push('/forum/${sub.fid}');
-                          },
-                        ))
-                    .toList(),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  void _collectForums(
+    Forum forum,
+    String groupName,
+    Map<int, Forum> live,
+    Map<int, String> groupOf,
+  ) {
+    live[forum.fid] = forum;
+    groupOf[forum.fid] = groupName;
+    for (final sub in forum.subforums) {
+      _collectForums(sub, groupName, live, groupOf);
+    }
   }
 }

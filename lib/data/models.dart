@@ -189,6 +189,47 @@ class Forum {
       subforums: asList(m['subforums']).map(Forum.fromJson).toList(),
     );
   }
+
+  Forum copyWith({
+    int? fid,
+    int? parentFid,
+    String? name,
+    String? desc,
+    String? rules,
+    int? threads,
+    int? posts,
+    int? todayPosts,
+    List<String>? moderators,
+    bool? isContainer,
+    bool? canAccess,
+    bool? canPost,
+    bool? canModerate,
+    int? viewScope,
+    int? viewLevel,
+    int? newThreadCount,
+    List<ForumType>? types,
+    List<Forum>? subforums,
+  }) =>
+      Forum(
+        fid: fid ?? this.fid,
+        parentFid: parentFid ?? this.parentFid,
+        name: name ?? this.name,
+        desc: desc ?? this.desc,
+        rules: rules ?? this.rules,
+        threads: threads ?? this.threads,
+        posts: posts ?? this.posts,
+        todayPosts: todayPosts ?? this.todayPosts,
+        moderators: moderators ?? this.moderators,
+        isContainer: isContainer ?? this.isContainer,
+        canAccess: canAccess ?? this.canAccess,
+        canPost: canPost ?? this.canPost,
+        canModerate: canModerate ?? this.canModerate,
+        viewScope: viewScope ?? this.viewScope,
+        viewLevel: viewLevel ?? this.viewLevel,
+        newThreadCount: newThreadCount ?? this.newThreadCount,
+        types: types ?? this.types,
+        subforums: subforums ?? this.subforums,
+      );
 }
 
 class ForumGroup {
@@ -244,6 +285,83 @@ List<ForumGroup> visibleForumGroups(List<ForumGroup> groups) => groups
     )
     .where((g) => g.forums.isNotEmpty)
     .toList();
+
+/// 把后端的平铺版块列表还原为层级：只保留顶层入口，子版块挂在父级的
+/// [Forum.subforums] 下由二级菜单展示，避免几十上百个子版块在目录页平铺。
+List<ForumGroup> nestForumGroups(List<ForumGroup> groups) => groups
+    .map((g) => ForumGroup(
+          id: g.id,
+          name: g.name,
+          forums: nestForumForums(g.forums),
+        ))
+    .toList();
+
+List<Forum> nestForumForums(List<Forum> flat) {
+  if (flat.isEmpty) return const [];
+  final byId = <int, Forum>{};
+  final parentOf = <int, int>{};
+  final childrenOf = <int, Set<int>>{};
+
+  void register(Forum f, {int? inferredParent}) {
+    final prev = byId[f.fid];
+    if (prev == null || (prev.subforums.isEmpty && f.subforums.isNotEmpty)) {
+      byId[f.fid] = f;
+    }
+    final parent = f.parentFid > 0 ? f.parentFid : inferredParent;
+    if (parent != null && parent > 0 && parent != f.fid) {
+      parentOf[f.fid] = parent;
+      childrenOf.putIfAbsent(parent, () => <int>{}).add(f.fid);
+    }
+    for (final sub in f.subforums) {
+      register(sub, inferredParent: f.fid);
+    }
+  }
+
+  for (final f in flat) {
+    register(f);
+  }
+
+  Forum build(int fid, Set<int> ancestors) {
+    final forum = byId[fid]!;
+    final kids = <Forum>[];
+    for (final cid in childrenOf[fid] ?? const <int>{}) {
+      if (ancestors.contains(cid) || !byId.containsKey(cid)) continue;
+      kids.add(build(cid, {...ancestors, cid}));
+    }
+    // 优先使用容器自带 subforums 的顺序（对应后端 display_order）。
+    final subOrder = [for (final s in forum.subforums) s.fid];
+    kids.sort((a, b) {
+      final ia = subOrder.indexOf(a.fid);
+      final ib = subOrder.indexOf(b.fid);
+      if (ia >= 0 && ib >= 0) return ia.compareTo(ib);
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return 0;
+    });
+    final visibleKids = kids.where((k) => k.canAccess).toList();
+    return forum.copyWith(
+      isContainer: forum.isContainer || visibleKids.isNotEmpty,
+      subforums: visibleKids,
+    );
+  }
+
+  final seen = <int>{};
+  final roots = <Forum>[];
+  for (final f in flat) {
+    final parent = parentOf[f.fid];
+    if (parent != null && byId.containsKey(parent)) continue;
+    if (!seen.add(f.fid)) continue;
+    roots.add(build(f.fid, {f.fid}));
+  }
+  // 补上仅出现在 subforums 里、没有平铺在分组中的顶层板块。
+  for (final entry in byId.entries) {
+    final parent = parentOf[entry.key];
+    if (parent != null && byId.containsKey(parent)) continue;
+    if (!seen.add(entry.key)) continue;
+    roots.add(build(entry.key, {entry.key}));
+  }
+  return roots;
+}
 
 List<ForumGroup> forumGroupsFromJson(dynamic raw) => asList(raw).asMap().entries
     .map((e) => ForumGroup.fromJson(e.value, e.key))

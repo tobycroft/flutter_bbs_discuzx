@@ -219,10 +219,6 @@ void main() {
         ],
       },
     ]);
-    await seedMeta(tester, 'dashboard_threads', [
-      {'tid': 12, 'title': '缓存目录主题'},
-    ]);
-
     await pumpApp(tester, repo);
 
     // 首帧无需等待网络即可看到缓存内容与顶部更新提示。
@@ -246,17 +242,15 @@ void main() {
     expect(find.text('缓存新贴'), findsNothing);
     expect(find.text('数据更新中'), findsNothing);
 
-    // 进入版块目录同样先显示缓存的版块树与标签内容。
+    // 进入版块目录同样先显示缓存的版块树；目录仅有「版块」与「我的收藏」两档。
     // 更新提示条含持续动画，统一使用确定次数的 pump 而非 pumpAndSettle。
     router.go('/forums');
     await tester.pump();
     expect(find.text('缓存版块'), findsOneWidget);
     expect(find.text('数据更新中'), findsOneWidget);
-    // 切到「最新」标签，确认标签列表也先显示缓存内容。
-    await tester.tap(find.text('最新'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('缓存目录主题'), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('版块')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('我的收藏')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('最新')), findsNothing);
 
     repo.complete('tree', [
       {
@@ -267,20 +261,12 @@ void main() {
         ],
       },
     ]);
-    repo.complete('dashboard_threads', [
-      {'tid': 23, 'title': '最新目录主题'},
-    ]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('最新目录主题'), findsOneWidget);
-    expect(find.text('缓存目录主题'), findsNothing);
-    expect(find.text('数据更新中'), findsNothing);
-    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('版块')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('最新版块'), findsOneWidget);
     expect(find.text('缓存版块'), findsNothing);
+    expect(find.text('数据更新中'), findsNothing);
   });
 
   test('启动预取并发请求首页与板块，且与页面首刷共享同一请求', () async {

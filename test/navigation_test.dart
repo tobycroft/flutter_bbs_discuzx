@@ -230,7 +230,9 @@ void main() {
     await pumpApp(tester);
     router.go('/forums');
     await tester.pumpAndSettle();
-    expect(find.text('版块与动态'), findsOneWidget);
+    expect(find.text('版块'), findsWidgets);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('版块')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('我的收藏')), findsOneWidget);
     expect(find.text('登录社区'), findsNothing);
 
     router.go('/forum/3');
