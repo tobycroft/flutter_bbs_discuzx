@@ -15,6 +15,7 @@ import '../ui/screens/my_list_screen.dart';
 import '../ui/screens/moderation_screen.dart';
 import '../ui/screens/notifications_screen.dart';
 import '../ui/screens/post_thread_screen.dart';
+import '../ui/screens/predownload_settings_screen.dart';
 import '../ui/screens/profile_screen.dart';
 import '../ui/screens/proxy_screen.dart';
 import '../ui/screens/register_screen.dart';
@@ -126,6 +127,10 @@ GoRouter createAppRouter(WidgetRef ref, Listenable refresh) {
       GoRoute(
         path: '/proxy',
         builder: (_, _) => const ProxyScreen(),
+      ),
+      GoRoute(
+        path: '/predownload-settings',
+        builder: (_, _) => const PreDownloadSettingsScreen(),
       ),
       GoRoute(
         path: '/system-info',

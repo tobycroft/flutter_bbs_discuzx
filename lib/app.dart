@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'config/theme.dart';
+import 'core/predownload_engine.dart';
 import 'data/repositories.dart';
 import 'router/app_router.dart';
 import 'state/auth_controller.dart';
 import 'state/notification_stream.dart';
+import 'state/predownload_controller.dart';
 import 'state/site_controller.dart';
 import 'state/update_controller.dart';
 import 'ui/widgets/update_dialog.dart';
@@ -32,6 +34,17 @@ class _BbsAppState extends ConsumerState<BbsApp> {
     ref.read(updateProvider.notifier).scheduleAutoCheck();
     // 登录态恢复后立刻并发刷新首页与版块目录，与页面自身刷新共享请求。
     ref.listen(authProvider, (previous, next) => _startPrefetchIfReady(next.initializing));
+    // 主开关或细节设置变更时立即触发一次后台预下载（未开启或内容未更新会自动跳过）。
+    ref.listen(preDownloadProvider, (previous, next) {
+      if (!next.enabled) return;
+      if (previous == null ||
+          !previous.enabled ||
+          previous.threadEnabled != next.threadEnabled ||
+          previous.imageEnabled != next.imageEnabled ||
+          previous.concurrency != next.concurrency) {
+        _startPreDownload();
+      }
+    });
     _startPrefetchIfReady(ref.read(authProvider).initializing);
   }
 
@@ -39,6 +52,17 @@ class _BbsAppState extends ConsumerState<BbsApp> {
     if (_prefetchStarted || initializing) return;
     _prefetchStarted = true;
     unawaited(AppRepository.prefetchHomeAndForums(ref.read(repositoryProvider)));
+    _startPreDownload();
+  }
+
+  void _startPreDownload() {
+    final settings = ref.read(preDownloadProvider);
+    if (!settings.enabled) return;
+    unawaited(PreDownloadEngine.instance.maybeRun(
+      ref.read(repositoryProvider),
+      settings,
+      isStillEnabled: () => ref.read(preDownloadProvider).enabled,
+    ));
   }
 
   @override
