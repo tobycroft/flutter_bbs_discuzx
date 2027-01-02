@@ -21,12 +21,17 @@ class PreDownloadState {
     this.threadEnabled = true,
     this.imageEnabled = false,
     this.concurrency = defaultPreDownloadThreads,
+    this.restored = false,
   });
 
   final bool enabled;
   final bool threadEnabled;
   final bool imageEnabled;
   final int concurrency;
+
+  /// 是否已从 SharedPreferences 完成持久化设置恢复。
+  /// 为 false 时不能启动预下载，避免登录态恢复前以游客身份写入错误缓存域。
+  final bool restored;
 
   Map<String, dynamic> toJson() => {
         'enabled': enabled,
@@ -35,16 +40,16 @@ class PreDownloadState {
         'concurrency': concurrency,
       };
 
-  factory PreDownloadState.fromRaw(Object? raw) {
+  factory PreDownloadState.fromRaw(Object? raw, {bool restored = true}) {
     Object? decoded = raw;
     if (raw is String) {
       try {
         decoded = jsonDecode(raw);
       } catch (_) {
-        return const PreDownloadState();
+        return PreDownloadState(restored: restored);
       }
     }
-    if (decoded is! Map) return const PreDownloadState();
+    if (decoded is! Map) return PreDownloadState(restored: restored);
     final map = decoded;
     bool flag(Object? v, bool fallback) => switch (v) {
           bool b => b,
@@ -66,6 +71,7 @@ class PreDownloadState {
       imageEnabled: image,
       concurrency: (count ?? defaultPreDownloadThreads)
           .clamp(minPreDownloadThreads, maxPreDownloadThreads),
+      restored: restored,
     );
   }
 
@@ -84,8 +90,7 @@ class PreDownloadState {
     final nextImage = thread == false ? false : (image ?? imageEnabled);
     final nextConcurrency = (concurrency ?? this.concurrency)
         .clamp(minPreDownloadThreads, maxPreDownloadThreads);
-    return PreDownloadState(
-      enabled: enabled,
+    return copyWith(
       threadEnabled: nextThread,
       imageEnabled: nextImage,
       concurrency: nextConcurrency,
@@ -97,12 +102,14 @@ class PreDownloadState {
     bool? threadEnabled,
     bool? imageEnabled,
     int? concurrency,
+    bool? restored,
   }) =>
       PreDownloadState(
         enabled: enabled ?? this.enabled,
         threadEnabled: threadEnabled ?? this.threadEnabled,
         imageEnabled: imageEnabled ?? this.imageEnabled,
         concurrency: concurrency ?? this.concurrency,
+        restored: restored ?? this.restored,
       );
 }
 
@@ -132,9 +139,11 @@ class PreDownloadNotifier extends Notifier<PreDownloadState> {
         // 设置读取失败时保持默认值。
       }
     });
+    // 首帧先用 meta 缓存展示开关状态，但尚未完成持久化恢复，
+    // 引擎必须等 restored == true 后再启动，避免用错误的账号域写缓存。
     return cached == null
         ? const PreDownloadState()
-        : PreDownloadState.fromRaw(cached);
+        : PreDownloadState.fromRaw(cached, restored: false);
   }
 
   Future<void> setEnabled(bool value) => _persist(state.withMaster(value));

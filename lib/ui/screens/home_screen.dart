@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/predownload_engine.dart';
 import '../../data/models.dart';
 import '../../data/repositories.dart';
 import '../../state/auth_controller.dart';
+import '../../state/predownload_controller.dart';
 import '../../state/site_controller.dart';
 import '../widgets/animated_image.dart';
 import '../widgets/common.dart';
@@ -147,6 +149,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (_page.hasClients) {
         _page.jumpToPage(0);
       }
+      // 首页一有新内容就主动预下载帖子详情与图片，不等用户点开才被动缓存。
+      _triggerPreDownload(firstPage.list);
     } catch (e) {
       // 后端新接口尚未部署时（/:fid 捕获并返回「fid 参数错误」），
       // 降级展示看板最新主题，保证首页可用；新接口上线后自动恢复无限加载。
@@ -163,6 +167,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             _loading = false;
             _updating = false;
           });
+          _triggerPreDownload(fallback);
           return;
         } catch (_) {}
       }
@@ -194,6 +199,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _hasMore = page.hasMore;
         _loadingMore = false;
       });
+      _triggerPreDownloadForThreads(page.list);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -201,6 +207,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _loadMoreError = '$e';
       });
     }
+  }
+
+  /// 首页刷新拿到最新列表后，立即在后台按指纹增量预下载帖子详情与图片。
+  void _triggerPreDownload(List<ThreadRow> rows) {
+    final settings = ref.read(preDownloadProvider);
+    if (!settings.enabled || !settings.threadEnabled || rows.isEmpty) return;
+    unawaited(PreDownloadEngine.instance.maybeRun(
+      _repo,
+      settings,
+      homeRows: rows,
+      isStillEnabled: () => ref.read(preDownloadProvider).enabled,
+    ));
+  }
+
+  /// 首页向下翻页加载的新帖同样即时加入主动预下载队列。
+  void _triggerPreDownloadForThreads(List<ThreadRow> rows) {
+    final settings = ref.read(preDownloadProvider);
+    if (!settings.enabled || !settings.threadEnabled || rows.isEmpty) return;
+    unawaited(PreDownloadEngine.instance.runForThreads(
+      _repo,
+      settings,
+      rows.map((r) => r.tid),
+      isStillEnabled: () => ref.read(preDownloadProvider).enabled,
+    ));
   }
 
   @override

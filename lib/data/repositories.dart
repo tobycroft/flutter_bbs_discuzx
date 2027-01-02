@@ -219,18 +219,53 @@ class AppRepository {
   static List<ThreadRow> _threadRows(dynamic raw) =>
       asList(raw).map(ThreadRow.fromJson).toList();
 
-  /// 进入 APP 后并发刷新首页与版块目录的全部首屏数据，结果写入本地缓存。
+  /// 主动预热的版块数量上限（含子版块），避免版块过多时一次性占满流量。
+  static const int prefetchMaxForums = 60;
+
+  /// 进入 APP 后并发刷新首页与版块目录的全部首屏数据，结果写入本地缓存，
+  /// 并在用户点进任何版块之前主动预热可访问版块的详情与首屏主题列表。
   /// 单项失败不影响其余请求；与页面自身的刷新共享并发请求。
-  static Future<void> prefetchHomeAndForums(AppRepository repo) =>
-      Future.wait<void>([
-        _ignore(repo.site()),
-        _ignore(repo.dashboardImages()),
-        _ignore(repo.latestThreads(limit: 20)),
-        _ignore(repo.tree()),
-        _ignore(repo.dashboardThreads()),
-        _ignore(repo.dashboardReplies()),
-        _ignore(repo.dashboardHot()),
+  static Future<void> prefetchHomeAndForums(AppRepository repo) {
+    final treeFuture = _ignore(repo.tree());
+    return Future.wait<void>([
+      _ignore(repo.site()),
+      _ignore(repo.dashboardImages()),
+      _ignore(repo.latestThreads(limit: 20)),
+      treeFuture,
+      _ignore(repo.dashboardThreads()),
+      _ignore(repo.dashboardReplies()),
+      _ignore(repo.dashboardHot()),
+      treeFuture.then((_) => _prefetchForums(repo)),
+    ]);
+  }
+
+  static Future<void> _prefetchForums(AppRepository repo) async {
+    final fids = <int>{};
+    void collect(Forum forum) {
+      if (forum.fid > 0 && !forum.isContainer) fids.add(forum.fid);
+      for (final sub in forum.subforums) {
+        if (sub.canAccess) collect(sub);
+      }
+    }
+
+    for (final group in visibleForumGroups(cachedTree())) {
+      for (final forum in group.forums) {
+        collect(forum);
+      }
+    }
+    final targets = fids.take(prefetchMaxForums).toList();
+    // 分批并发，既尽快完成预热，又避免对服务器瞬时打出上百个请求。
+    const batchSize = 6;
+    for (var i = 0; i < targets.length; i += batchSize) {
+      final batch = targets.skip(i).take(batchSize);
+      await Future.wait<void>([
+        for (final fid in batch) ...[
+          _ignore(repo.forumDetail(fid)),
+          _ignore(repo.forumThreads(fid)),
+        ],
       ]);
+    }
+  }
 
   static Future<void> _ignore(Future<dynamic> future) async {
     try {

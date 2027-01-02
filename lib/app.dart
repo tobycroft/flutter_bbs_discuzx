@@ -22,42 +22,43 @@ class BbsApp extends ConsumerStatefulWidget {
   ConsumerState<BbsApp> createState() => _BbsAppState();
 }
 
-class _BbsAppState extends ConsumerState<BbsApp> {
+class _BbsAppState extends ConsumerState<BbsApp>
+    with WidgetsBindingObserver {
   final ValueNotifier<int> _authTick = ValueNotifier(0);
   late final GoRouter _router;
   bool _prefetchStarted = false;
+  String _prefetchScope = '';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _router = createAppRouter(ref, _authTick);
     ref.read(updateProvider.notifier).scheduleAutoCheck();
-    // 登录态恢复后立刻并发刷新首页与版块目录，与页面自身刷新共享请求。
-    ref.listen(authProvider, (previous, next) => _startPrefetchIfReady(next.initializing));
-    // 主开关或细节设置变更时立即触发一次后台预下载（未开启或内容未更新会自动跳过）。
-    ref.listen(preDownloadProvider, (previous, next) {
-      if (!next.enabled) return;
-      if (previous == null ||
-          !previous.enabled ||
-          previous.threadEnabled != next.threadEnabled ||
-          previous.imageEnabled != next.imageEnabled ||
-          previous.concurrency != next.concurrency) {
-        _startPreDownload();
-      }
-    });
-    _startPrefetchIfReady(ref.read(authProvider).initializing);
+    _startPrefetchIfReady(ref.read(authProvider));
   }
 
-  void _startPrefetchIfReady(bool initializing) {
-    if (_prefetchStarted || initializing) return;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 切回前台时主动检查论坛是否有新内容并立即预下载。
+    if (state == AppLifecycleState.resumed) _startPreDownload();
+  }
+
+  void _startPrefetchIfReady(AuthState auth) {
+    if (auth.initializing) return;
+    final scope = AppRepository.scopePrefix();
+    if (_prefetchStarted && _prefetchScope == scope) return;
     _prefetchStarted = true;
+    _prefetchScope = scope;
     unawaited(AppRepository.prefetchHomeAndForums(ref.read(repositoryProvider)));
     _startPreDownload();
   }
 
   void _startPreDownload() {
+    final auth = ref.read(authProvider);
     final settings = ref.read(preDownloadProvider);
-    if (!settings.enabled) return;
+    // 必须等登录态与设置都恢复完成，避免把缓存写到错误的账号域。
+    if (auth.initializing || !settings.restored || !settings.enabled) return;
     unawaited(PreDownloadEngine.instance.maybeRun(
       ref.read(repositoryProvider),
       settings,
@@ -67,17 +68,36 @@ class _BbsAppState extends ConsumerState<BbsApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authTick.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // Riverpod 3 要求 ref.listen 在 build 中注册；登录态恢复或切换后
+    // 主动把首页与全部可访问板块缓存到用户打开页面之前。
     ref.listen(authProvider, (previous, next) {
+      if (previous?.uid != next.uid) {
+        _prefetchStarted = false;
+      }
+      _startPrefetchIfReady(next);
       if (previous?.isLogin != next.isLogin ||
           previous?.isAdmin != next.isAdmin ||
           previous?.canModerate != next.canModerate) {
         _authTick.value++;
+      }
+    });
+    // 设置恢复完成或主开关/细节变更时，立即触发一次主动预下载。
+    ref.listen(preDownloadProvider, (previous, next) {
+      if (!next.enabled) return;
+      if (previous == null ||
+          !previous.restored ||
+          !previous.enabled ||
+          previous.threadEnabled != next.threadEnabled ||
+          previous.imageEnabled != next.imageEnabled ||
+          previous.concurrency != next.concurrency) {
+        _startPreDownload();
       }
     });
 
